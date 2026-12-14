@@ -1336,6 +1336,70 @@ function ImageThumb({ src, alt, title, onOpen, className = "aspect-[4/3] max-h-[
   );
 }
 
+
+/* ارتفاع الشاشة المرئية فعليًا: عندما تفتح لوحة المفاتيح على الجوال
+   تنكمش الشاشة المرئية بينما يبقى التخطيط كما هو، فتختفي الحقول
+   السفلية خلف اللوحة. نتتبع visualViewport لنرفع ورقة التعليقات
+   فوق اللوحة ونبقي حقل الكتابة ظاهرًا دائمًا. */
+function useKeyboardInset(): { inset: number; visibleHeight: number } {
+  const [state, setState] = useState(() => ({
+    inset: 0,
+    visibleHeight: typeof window !== "undefined" ? window.innerHeight : 800,
+  }));
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => {
+      const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      setState({ inset, visibleHeight: vv.height });
+    };
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+    };
+  }, []);
+  return state;
+}
+
+/* ورقة التعليقات داخل العارض/المشغّل: ترويسة ثابتة، قائمة تتمرير،
+   وحقل كتابة مثبّت أسفل الورقة فوق لوحة المفاتيح دائمًا */
+function CommentsSheet({ title, onClose, header, children, footer }: {
+  title: string;
+  onClose: () => void;
+  header?: ReactNode;
+  children: ReactNode;
+  footer: ReactNode;
+}) {
+  const { inset, visibleHeight } = useKeyboardInset();
+  return (
+    <div className="fadein absolute inset-x-0 z-10 flex flex-col rounded-t-[1.75rem] bg-[var(--surface)] text-[var(--text)] shadow-2xl"
+      style={{
+        bottom: inset,
+        maxHeight: Math.min(visibleHeight * 0.94, visibleHeight - 8),
+        height: inset > 0 ? Math.min(visibleHeight * 0.94, visibleHeight - 8) : undefined,
+      }}
+      role="dialog" aria-label="التعليقات والتقييم">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3">
+        <p className="font-display text-lg font-bold">{title}</p>
+        <button type="button" aria-label="إغلاق التعليقات" onClick={onClose}
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface2)] transition active:scale-90">
+          <Icon name="x" size={18} />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+        {header}
+        {children}
+      </div>
+      <div className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+        {footer}
+      </div>
+    </div>
+  );
+}
+
 function PhotoViewer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, socialProps, favoriteIds, toggleFav, storeName, whatsapp }: {
   state: NonNullable<PhotoState>;
   onClose: () => void;
@@ -1739,31 +1803,26 @@ function PhotoViewer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
           ) : null}
         </div>
 
-        {/* ورقة التعليقات والتقييم داخل العارض */}
+        {/* ورقة التعليقات والتقييم داخل العارض — حقل الكتابة مثبّت فوق لوحة المفاتيح */}
         {sheetOpen && item.targetType && item.targetId != null ? (
-          <div className="fadein absolute inset-x-0 bottom-0 z-10 flex max-h-[74dvh] flex-col rounded-t-[1.75rem] bg-[var(--surface)] text-[var(--text)] shadow-2xl pb-safe"
-            role="dialog" aria-label="التعليقات والتقييم">
-            <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3">
-              <p className="font-display text-lg font-bold">
-                {socialTarget ? `التعليقات${commentCount ? ` (${commentCount})` : ""}` : "تقييم الصورة"}
-              </p>
-              <button type="button" aria-label="إغلاق التعليقات" onClick={() => setSheetOpen(false)}
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface2)] transition active:scale-90">
-                <Icon name="x" size={18} />
-              </button>
-            </div>
-            <div className="overflow-y-auto px-5 py-4">
+          <CommentsSheet
+            title={socialTarget ? `التعليقات${commentCount ? ` (${commentCount})` : ""}` : "تقييم الصورة"}
+            onClose={() => setSheetOpen(false)}
+            header={(
               <StarRating targetType={item.targetType} targetId={item.targetId}
                 summary={ratingSummary}
                 me={socialProps.me} token={socialProps.token} notify={socialProps.notify}
                 openAuth={socialProps.openAuth} />
-              {socialTarget ? (
-                <div className="mt-2 border-t border-[var(--border)] pt-1">
-                  <CommentsSection {...socialProps} targetType={socialTarget.type} targetId={socialTarget.id} />
-                </div>
-              ) : null}
-            </div>
-          </div>
+            )}
+            footer={socialTarget ? (
+              <CommentComposer {...socialProps} targetType={socialTarget.type} targetId={socialTarget.id} />
+            ) : null}>
+            {socialTarget ? (
+              <div className="mt-2 border-t border-[var(--border)] pt-1">
+                <CommentsList {...socialProps} targetType={socialTarget.type} targetId={socialTarget.id} />
+              </div>
+            ) : null}
+          </CommentsSheet>
         ) : null}
       </div>
     </div>
@@ -2247,27 +2306,24 @@ function ReelsPlayer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
           </div>
         ) : null}
 
-        {/* ورقة التعليقات والتقييم داخل المشغّل */}
+        {/* ورقة التعليقات والتقييم داخل المشغّل — حقل الكتابة مثبّت فوق لوحة المفاتيح */}
         {sheetOpen && item.targetType && item.targetId != null ? (
-          <div className="fadein absolute inset-x-0 bottom-0 z-10 flex max-h-[74dvh] flex-col rounded-t-[1.75rem] bg-[var(--surface)] text-[var(--text)] shadow-2xl pb-safe"
-            role="dialog" aria-label="التعليقات والتقييم">
-            <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3">
-              <p className="font-display text-lg font-bold">التعليقات{commentCount ? ` (${commentCount})` : ""}</p>
-              <button type="button" aria-label="إغلاق التعليقات" onClick={() => setSheetOpen(false)}
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface2)] transition active:scale-90">
-                <Icon name="x" size={18} />
-              </button>
-            </div>
-            <div className="overflow-y-auto px-5 py-4">
+          <CommentsSheet
+            title={`التعليقات${commentCount ? ` (${commentCount})` : ""}`}
+            onClose={() => setSheetOpen(false)}
+            header={(
               <StarRating targetType={item.targetType} targetId={item.targetId}
                 summary={ratingOf(socialProps.social?.ratings, item.targetType, item.targetId)}
                 me={socialProps.me} token={socialProps.token} notify={socialProps.notify}
                 openAuth={socialProps.openAuth} />
-              <div className="mt-2 border-t border-[var(--border)] pt-1">
-                <CommentsSection {...socialProps} targetType={item.targetType} targetId={item.targetId} />
-              </div>
+            )}
+            footer={(
+              <CommentComposer {...socialProps} targetType={item.targetType} targetId={item.targetId} />
+            )}>
+            <div className="mt-2 border-t border-[var(--border)] pt-1">
+              <CommentsList {...socialProps} targetType={item.targetType} targetId={item.targetId} />
             </div>
-          </div>
+          </CommentsSheet>
         ) : null}
       </div>
     </div>
@@ -5362,9 +5418,9 @@ function CommentItem({ comment, replies, depth, ...props }:
               setReplyError("");
               replyMut.mutate();
             }}>
-              <label className="flex-1">
+              <label className="min-w-0 flex-1">
                 <span className="sr-only">اكتب ردك على {comment.author.name}</span>
-                <input {...FIELDS.addComment.body} className={`${inputCls} !min-h-[48px] !rounded-full`} value={replyText} onChange={(e) => setReplyText(e.target.value)}
+                <CommentTextarea value={replyText} onChange={setReplyText}
                   placeholder={`رد على ${comment.author.name}…`} autoFocus />
               </label>
               <button type="submit" disabled={replyMut.isPending} className="btn-gold px-5">
@@ -5382,15 +5438,37 @@ function CommentItem({ comment, replies, depth, ...props }:
   );
 }
 
-function CommentsSection({ targetType, targetId, ...props }:
+/* حقل كتابة التعليق: منطقة نص تنمو مع الأسطر، وزر الإدخال ينزل
+   سطرًا جديدًا ولا يرسل أبدًا — الإرسال بزر «نشر» فقط */
+function CommentTextarea({ value, onChange, placeholder, autoFocus = false }: {
+  value: string; onChange: (v: string) => void; placeholder: string; autoFocus?: boolean;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }, [value]);
+  return (
+    <textarea {...FIELDS.addComment.body} ref={ref} rows={1} enterKeyHint="enter"
+      className="max-h-[132px] min-h-[48px] w-full resize-none overflow-y-auto rounded-3xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base leading-relaxed text-[var(--text)] placeholder:text-[var(--dim)]"
+      value={value} onChange={(e) => onChange(e.target.value)}
+      onFocus={(e) => {
+        const el = e.currentTarget;
+        window.setTimeout(() => el.scrollIntoView({ block: "nearest", behavior: "smooth" }), 250);
+      }}
+      placeholder={placeholder} autoFocus={autoFocus} />
+  );
+}
+
+/* نموذج كتابة تعليق جديد — يُستخدم مثبّتًا أسفل ورقة التعليقات
+   وداخل صفحات المنتج والمنشور */
+function CommentComposer({ targetType, targetId, ...props }:
   SocialProps & { targetType: "post" | "product" | "offer"; targetId: number }) {
   const refresh = useSocialRefresh();
   const [text, setText] = useState("");
   const [textError, setTextError] = useState("");
-  const all = (props.social?.comments ?? []).filter((c) => c.targetType === targetType && c.targetId === targetId);
-  const topLevel = all.filter((c) => c.parentId == null);
-  const repliesOf = (id: number) => all.filter((c) => c.parentId === id);
-
   const addMut = useMutation({
     mutationFn: () => api.addComment({
       token: props.token ?? "", targetType, targetId, parentId: null, body: text,
@@ -5398,7 +5476,32 @@ function CommentsSection({ targetType, targetId, ...props }:
     onSuccess: () => { setText(""); refresh(); props.notify("تم نشر تعليقك"); },
     onError: (e) => props.notify(e instanceof Error ? e.message : "تعذر نشر التعليق"),
   });
+  return (
+    <form className="flex items-end gap-2" onSubmit={(e) => {
+      e.preventDefault();
+      if (!text.trim()) { setTextError("اكتب تعليقك أولًا"); return; }
+      setTextError("");
+      addMut.mutate();
+    }}>
+      <Avatar name={props.me?.name ?? ""} url={props.me?.avatarUrl ?? null} size={38} />
+      <label className="min-w-0 flex-1">
+        <span className="sr-only">اكتب تعليقك</span>
+        <CommentTextarea value={text} onChange={setText} placeholder="اكتب تعليقك…" />
+        {textError ? <span role="alert" className="mt-1 block text-sm font-semibold text-[var(--danger)]">{textError}</span> : null}
+      </label>
+      <button type="submit" disabled={addMut.isPending}
+        className="btn-gold shrink-0 px-5" aria-label="نشر التعليق">
+        نشر
+      </button>
+    </form>
+  );
+}
 
+function CommentsList({ targetType, targetId, ...props }:
+  SocialProps & { targetType: "post" | "product" | "offer"; targetId: number }) {
+  const all = (props.social?.comments ?? []).filter((c) => c.targetType === targetType && c.targetId === targetId);
+  const topLevel = all.filter((c) => c.parentId == null);
+  const repliesOf = (id: number) => all.filter((c) => c.parentId === id);
   return (
     <div>
       {topLevel.length === 0 ? (
@@ -5408,26 +5511,18 @@ function CommentsSection({ targetType, targetId, ...props }:
           <CommentItem key={c.id} comment={c} replies={repliesOf(c.id)} depth={0} {...props} />
         ))
       )}
-      {(
-        <form className="mt-4 flex flex-wrap items-center gap-2" onSubmit={(e) => {
-          e.preventDefault();
-          if (!text.trim()) { setTextError("اكتب تعليقك أولًا"); return; }
-          setTextError("");
-          addMut.mutate();
-        }}>
-          <Avatar name={props.me?.name ?? ""} url={props.me?.avatarUrl ?? null} size={38} />
-          <label className="flex-1">
-            <span className="sr-only">اكتب تعليقك</span>
-            <input {...FIELDS.addComment.body} className={`${inputCls} !min-h-[48px] !rounded-full`} value={text} onChange={(e) => setText(e.target.value)}
-              placeholder="اكتب تعليقك…" />
-          </label>
-          <button type="submit" disabled={addMut.isPending}
-            className="btn-gold px-5">
-            نشر
-          </button>
-          {textError ? <p role="alert" className="w-full text-sm font-semibold text-[var(--danger)]">{textError}</p> : null}
-        </form>
-      )}
+    </div>
+  );
+}
+
+function CommentsSection({ targetType, targetId, ...props }:
+  SocialProps & { targetType: "post" | "product" | "offer"; targetId: number }) {
+  return (
+    <div>
+      <CommentsList {...props} targetType={targetType} targetId={targetId} />
+      <div className="mt-4">
+        <CommentComposer {...props} targetType={targetType} targetId={targetId} />
+      </div>
     </div>
   );
 }
@@ -6057,9 +6152,9 @@ const CH_CYCLE = [CH.gold, CH.walnut, CH.copper, CH.taupe, CH.terracotta, CH.coc
 const pctOf = (value: number, total: number) =>
   total > 0 ? `${Math.round((value / total) * 100)}٪` : "٠٪";
 
-function ChartCard({ icon, title, explain, empty, children, wide = false }: {
+function ChartCard({ icon, title, explain, empty, note, children, wide = false }: {
   icon: string; title: string; explain: string;
-  empty?: string | null; children: ReactNode; wide?: boolean;
+  empty?: string | null; note?: string | null; children: ReactNode; wide?: boolean;
 }) {
   return (
     <section aria-label={title}
@@ -6076,6 +6171,11 @@ function ChartCard({ icon, title, explain, empty, children, wide = false }: {
           {empty}
         </p>
       ) : children}
+      {!empty && note ? (
+        <p className="mt-3 rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm font-semibold leading-relaxed text-[var(--dim)]">
+          {note}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -6145,7 +6245,7 @@ function DonutChart({ rows, centerLabel }: { rows: ChartRow[]; centerLabel: stri
             <span className="h-3.5 w-3.5 shrink-0 rounded" style={{ background: r.color }} aria-hidden="true" />
             <span className="min-w-0 flex-1 text-[15px] font-bold leading-snug">{r.label}</span>
             <span className="shrink-0 font-display text-base font-bold">{fmtNum(r.value)}</span>
-            <span className="w-12 shrink-0 text-end text-sm font-semibold text-[var(--dim)]">{pctOf(r.value, total)}</span>
+            <span dir="ltr" className="w-12 shrink-0 text-end text-sm font-semibold text-[var(--dim)]">{pctOf(r.value, total)}</span>
           </li>
         ))}
       </ul>
@@ -6631,6 +6731,55 @@ function AdminDashboard({ admin, store, setTab, go, onOpenUser }:
       </section>
 
 
+      {/* مؤشرات المحل */}
+      <h2 className="mb-3 flex items-center gap-2 font-display text-2xl font-bold">
+        <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[#B98A3E]/40 bg-[#B98A3E]/12 text-[var(--accent-strong)]">
+          <Icon name="activity" size={22} />
+        </span>
+        مؤشرات المحل
+      </h2>
+      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
+        {kpis.map((k) => (
+          <button key={k.label} type="button" onClick={() => setTab(k.tab)}
+            aria-label={`${k.label}: ${k.value}. ${k.sub}`}
+            className={`relative rounded-3xl border bg-[var(--surface)] p-4 text-center transition hover:shadow-lg active:scale-[.98] sm:p-5 ${k.alert ? "border-[#B98A3E] shadow-[0_0_0_1px_#B98A3E]" : "border-[var(--border)]"}`}>
+            {k.alert ? (
+              <span className="absolute top-2.5 start-2.5 rounded-full bg-[#b23a2e] px-2 py-0.5 text-[11px] font-bold text-white">
+                {k.alert}
+              </span>
+            ) : null}
+            <span className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full border border-[#B98A3E]/35 bg-[#B98A3E]/10 text-[var(--accent-strong)]">
+              <Icon name={k.icon} size={23} />
+            </span>
+            <span className="block font-display text-3xl font-bold leading-tight">{k.value}</span>
+            <span className="block font-bold">{k.label}</span>
+            <span className="mt-0.5 block text-[13px] font-semibold text-[var(--dim)]">{k.sub}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* إجراءات سريعة */}
+      <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <button type="button" className={goldBtn} onClick={() => setTab("products")}>
+          <Icon name="plus" size={18} /> منتج جديد
+        </button>
+        <button type="button" className={ghostBtn} onClick={() => setTab("posts")}>
+          <Icon name="newspaper" size={18} /> منشور جديد
+        </button>
+        <button type="button" className={ghostBtn} onClick={() => setTab("offers")}>
+          <Icon name="percent" size={18} /> عرض جديد
+        </button>
+        <button type="button" className={ghostBtn} onClick={() => setTab("ads")}>
+          <Icon name="video" size={18} /> إعلان فيديو
+        </button>
+      </div>
+      <div className="mt-3 text-center">
+        <button type="button" className={`${ghostBtn} !min-h-[44px] text-sm`} onClick={() => go({ kind: "home" })}>
+          <Icon name="home" size={16} /> معاينة المتجر كما يراه المستخدم
+        </button>
+      </div>
+
+
       {/* الرسوم البيانية: عشرة رسوم منظمة، كل رسم بعنوان وشرح وقيم ونسب ظاهرة */}
       <section aria-label="الرسوم البيانية"
         className="mb-5 rounded-[1.75rem] border border-[#B98A3E]/50 bg-[var(--surface)] p-4 shadow-sm sm:p-6">
@@ -6647,7 +6796,7 @@ function AdminDashboard({ admin, store, setTab, go, onOpenUser }:
         <div className="grid gap-4 lg:grid-cols-2">
           <ChartCard icon="bag" title="الطلبات حسب الحالة"
             explain="أين وصلت طلباتك الآن: كم ينتظر ردك، وكم اكتمل."
-            empty={d.ordersTotal === 0 ? "لا طلبات بعد — أول ما يصلك طلب سيظهر هنا توزيعه حسب حالته." : null}>
+            note={d.ordersTotal === 0 ? "لا طلبات بعد — أول ما يصلك طلب سيتحرك هذا الرسم فورًا." : null}>
             <DonutChart centerLabel="طلب إجمالًا" rows={[
               { label: "قيد المراجعة", value: d.ordersByStatus.review, color: CH.lightGold },
               { label: "تم التواصل", value: d.ordersByStatus.contacted, color: CH.taupe },
@@ -6658,7 +6807,7 @@ function AdminDashboard({ admin, store, setTab, go, onOpenUser }:
 
           <ChartCard icon="inbox" title="الطلبات حسب النوع"
             explain="من أين تأتي طلباتك: منتجات، ستائر من الحاسبة، أم حجوزات زيارة."
-            empty={d.ordersTotal === 0 ? "لا طلبات بعد — ستظهر هنا أنواع الطلبات أول ما تصلك." : null}>
+            note={d.ordersTotal === 0 ? "لا طلبات بعد — ستظهر هنا أنواع الطلبات أول ما تصلك." : null}>
             <HBarChart rows={[
               { label: "طلبات منتجات", value: d.ordersByKind.product, color: CH.gold },
               { label: "طلبات ستائر (الحاسبة)", value: d.ordersByKind.curtain, color: CH.cocoa },
@@ -6686,7 +6835,7 @@ function AdminDashboard({ admin, store, setTab, go, onOpenUser }:
 
           <ChartCard icon="activity" title="التفاعلات حسب النوع"
             explain="كيف يتفاعل جمهورك مع المحل: إعجاب، تعليق، تقييم، حفظ، متابعة، طلب."
-            empty={a.interactionsTotal === 0 ? "لا تفاعلات بعد — أول إعجاب أو تعليق أو طلب سيظهر هنا." : null}>
+            note={a.interactionsTotal === 0 ? "لا تفاعلات بعد — أول إعجاب أو تعليق أو طلب سيظهر هنا." : null}>
             <HBarChart rows={[
               { label: "إعجابات وتفاعلات ❤️", value: a.feedCounts.reaction, color: CH.terracotta },
               { label: "تعليقات وردود", value: a.feedCounts.comment, color: CH.taupe },
@@ -6699,7 +6848,7 @@ function AdminDashboard({ admin, store, setTab, go, onOpenUser }:
 
           <ChartCard icon="star" title="التقييمات حسب النجوم"
             explain="توزيع تقييمات العملاء من ٥ نجوم إلى نجمة واحدة."
-            empty={d.ratingsVisible === 0 ? "لا تقييمات بعد — أول تقييم من عميل سيظهر هنا توزيعه." : null}>
+            note={d.ratingsVisible === 0 ? "لا تقييمات بعد — أول تقييم من عميل سيظهر هنا توزيعه." : null}>
             <HBarChart rows={d.ratingsByStars.map((r) => ({
               label: `${r.stars} نجوم ${"★".repeat(r.stars)}`,
               value: r.count,
@@ -6730,7 +6879,7 @@ function AdminDashboard({ admin, store, setTab, go, onOpenUser }:
 
           <ChartCard icon="flame" title="أوقات الذروة بالساعة" wide
             explain="متى يتفاعل جمهورك خلال اليوم بتوقيت صنعاء — انشر جديدك قبل الذروة."
-            empty={a.interactionsTotal === 0 ? "لا تفاعلات بعد — ستظهر هنا ساعات ذروة جمهورك أول ما يبدأ التفاعل." : null}>
+            note={a.interactionsTotal === 0 ? "لا تفاعلات بعد — ستظهر هنا ساعات ذروة جمهورك أول ما يبدأ التفاعل." : null}>
             <PeakHoursChart byHour={a.byHour} peakHour={a.peakHour} />
           </ChartCard>
 
@@ -7050,48 +7199,6 @@ function AdminDashboard({ admin, store, setTab, go, onOpenUser }:
           },
         ]} />
       </section>
-
-      {/* مؤشرات المحل */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
-        {kpis.map((k) => (
-          <button key={k.label} type="button" onClick={() => setTab(k.tab)}
-            aria-label={`${k.label}: ${k.value}. ${k.sub}`}
-            className={`relative rounded-3xl border bg-[var(--surface)] p-4 text-center transition hover:shadow-lg active:scale-[.98] sm:p-5 ${k.alert ? "border-[#B98A3E] shadow-[0_0_0_1px_#B98A3E]" : "border-[var(--border)]"}`}>
-            {k.alert ? (
-              <span className="absolute top-2.5 start-2.5 rounded-full bg-[#b23a2e] px-2 py-0.5 text-[11px] font-bold text-white">
-                {k.alert}
-              </span>
-            ) : null}
-            <span className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full border border-[#B98A3E]/35 bg-[#B98A3E]/10 text-[var(--accent-strong)]">
-              <Icon name={k.icon} size={23} />
-            </span>
-            <span className="block font-display text-3xl font-bold leading-tight">{k.value}</span>
-            <span className="block font-bold">{k.label}</span>
-            <span className="mt-0.5 block text-[13px] font-semibold text-[var(--dim)]">{k.sub}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* إجراءات سريعة */}
-      <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <button type="button" className={goldBtn} onClick={() => setTab("products")}>
-          <Icon name="plus" size={18} /> منتج جديد
-        </button>
-        <button type="button" className={ghostBtn} onClick={() => setTab("posts")}>
-          <Icon name="newspaper" size={18} /> منشور جديد
-        </button>
-        <button type="button" className={ghostBtn} onClick={() => setTab("offers")}>
-          <Icon name="percent" size={18} /> عرض جديد
-        </button>
-        <button type="button" className={ghostBtn} onClick={() => setTab("ads")}>
-          <Icon name="video" size={18} /> إعلان فيديو
-        </button>
-      </div>
-      <div className="mt-3 text-center">
-        <button type="button" className={`${ghostBtn} !min-h-[44px] text-sm`} onClick={() => go({ kind: "home" })}>
-          <Icon name="home" size={16} /> معاينة المتجر كما يراه المستخدم
-        </button>
-      </div>
 
       {/* أقسام الداش بورد: أزرار ورموز، والضغط يُظهر القسم */}
       <div className="mt-6">
