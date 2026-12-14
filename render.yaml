@@ -11,7 +11,5 @@ services:
         value: "20"
       - key: DATABASE_URL
         sync: false # set manually: Supabase Postgres connection string (pooler, port 6543)
-      - key: SESSION_SECRET
-        generateValue: true
       - key: GOOGLE_CLIENT_ID
-        sync: false # optional: enables Google sign-in button
+        sync: false # optional: enables Google sign-in verification
