@@ -1,0 +1,17 @@
+# العربي للمفروشات — Render Blueprint (free web service; database = external Supabase)
+services:
+  - type: web
+    name: al-arabi-mafrushat
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: DATABASE_URL
+        sync: false # set manually: Supabase Postgres connection string (pooler, port 6543)
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: GOOGLE_CLIENT_ID
+        sync: false # optional: enables Google sign-in button
