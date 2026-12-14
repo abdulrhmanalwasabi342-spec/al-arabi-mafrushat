@@ -227,6 +227,16 @@ export const seenItems = shop.table("seen_items", {
   createdAt: ts("created_at"),
 }, (t) => [uniqueIndex("seen_items_user_item").on(t.userId, t.itemType, t.itemId)]);
 
+// Web Push subscriptions (phone notifications for admins on new
+// orders/inquiries/bookings/comments/registrations). Additive.
+export const pushSubscriptions = shop.table("push_subscriptions", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  endpoint: text("endpoint").notNull().unique(),
+  keys: text("keys").notNull().default("{}"),
+  createdAt: ts("created_at"),
+});
+
 // Uploaded media (the artifact's ctx.blobs), stored in Postgres.
 export const mediaBlobs = shop.table("media_blobs", {
   key: text("key").primaryKey(),

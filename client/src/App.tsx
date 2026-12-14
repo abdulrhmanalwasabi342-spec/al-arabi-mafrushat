@@ -1266,6 +1266,148 @@ const pageMidCls = "mx-auto w-full max-w-4xl px-4 pt-6 sm:px-6 sm:pt-8";
 const pageNarrowCls = "mx-auto w-full max-w-2xl px-4 pt-6 sm:px-6 sm:pt-8";
 const cardCls = "rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm sm:p-6";
 
+/* ---------- إشعارات الهاتف (Web Push) ----------
+   زر واحد يفعّل إشعارات الطلبات والاستفسارات على هذا الجهاز:
+   يطلب إذن الإشعارات، يشترك عبر PushManager بمفتاح VAPID من الخادم،
+   ويحفظ الاشتراك. المدير تصله تنبيهات الطلبات فورًا على هاتفه. */
+function urlBase64ToUint8Array(base64: string): Uint8Array {
+  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+  const b64 = (base64 + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+function PushNotifyCard({ token, notify, isAdmin }: {
+  token: string; notify: (m: string) => void; isAdmin: boolean;
+}) {
+  const supported =
+    typeof window !== "undefined" &&
+    "serviceWorker" in navigator &&
+    "PushManager" in window &&
+    "Notification" in window;
+  const [state, setState] = useState<"loading" | "off" | "on" | "denied" | "unsupported">(
+    supported ? "loading" : "unsupported",
+  );
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!supported) return;
+    let alive = true;
+    (async () => {
+      try {
+        if (Notification.permission === "denied") {
+          if (alive) setState("denied");
+          return;
+        }
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        if (alive) setState(sub ? "on" : "off");
+      } catch {
+        if (alive) setState("off");
+      }
+    })();
+    return () => { alive = false; };
+  }, [supported]);
+
+  async function enable() {
+    setBusy(true);
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setState(permission === "denied" ? "denied" : "off");
+        notify("لم يُسمح بالإشعارات — فعّلها من إعدادات المتصفح ثم حاول مرة أخرى");
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const { publicKey } = await api.getPushPublicKey({ token });
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
+      });
+      const json = sub.toJSON();
+      await api.savePushSubscription({
+        token,
+        endpoint: sub.endpoint,
+        p256dh: json.keys?.p256dh ?? "",
+        auth: json.keys?.auth ?? "",
+      });
+      setState("on");
+      notify("تم تفعيل إشعارات الطلبات على هذا الجهاز ✓");
+    } catch {
+      notify("تعذر تفعيل الإشعارات الآن — حاول مرة أخرى");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disable() {
+    setBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        await api.deletePushSubscription({ token, endpoint: sub.endpoint }).catch(() => {});
+        await sub.unsubscribe().catch(() => {});
+      }
+      setState("off");
+      notify("تم إيقاف إشعارات هذا الجهاز");
+    } catch {
+      notify("تعذر الإيقاف الآن — حاول مرة أخرى");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={`${cardCls} mb-6 text-start`}>
+      <div className="flex items-start gap-3">
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--walnut)] text-[#D9B36A]">
+          <Icon name="bell" size={23} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="font-display text-xl font-bold leading-snug">إشعارات الطلبات على هاتفك</h2>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            {isAdmin
+              ? "فعّلها ليصلك تنبيه فوري على هاتفك عند كل طلب أو استفسار أو حجز زيارة أو تعليق أو تسجيل جديد."
+              : "فعّلها ليصلك تنبيه على هاتفك من المحل عند الحاجة."}
+          </p>
+          {state === "unsupported" ? (
+            <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
+              هذا المتصفح لا يدعم إشعارات الهاتف. على آيفون: أضف الموقع إلى الشاشة الرئيسية أولًا (مشاركة ← إضافة إلى الشاشة الرئيسية) ثم افتحه منها وفعّل الإشعارات.
+            </p>
+          ) : state === "denied" ? (
+            <p className="mt-2 text-sm font-semibold text-[var(--danger)]">
+              الإشعارات محظورة لهذا الموقع — اسمح بها من إعدادات المتصفح (أيقونة القفل بجانب الرابط) ثم عد وفعّلها.
+            </p>
+          ) : (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              {state === "on" ? (
+                <>
+                  <span role="status" className="inline-flex min-h-[48px] items-center gap-2 rounded-[14px] border border-[var(--border)] bg-[var(--surface2)] px-5 py-2.5 font-bold text-[var(--accent-strong)]">
+                    <Icon name="check" size={18} /> مفعّلة على هذا الجهاز ✓
+                  </span>
+                  <button type="button" className={ghostBtn} disabled={busy} onClick={() => void disable()}>
+                    إيقاف
+                  </button>
+                </>
+              ) : (
+                <button type="button" className={goldBtn} disabled={busy || state === "loading"} onClick={() => void enable()}>
+                  <Icon name="bell" size={19} /> {busy ? "جارٍ التفعيل…" : "تفعيل إشعارات الطلبات"}
+                </button>
+              )}
+            </div>
+          )}
+          <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+            على آيفون: أضف الموقع إلى الشاشة الرئيسية أولًا ثم افتحه منها لتفعيل الإشعارات.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* الواجهة أزرار ورموز: شبكة أزرار أنيقة بأيقونات، والضغط على واحد يُظهر قسمه
    (واحد مفتوح فقط، مع زر إغلاق واضح). اللوحات تبقى مركّبة مخفية حتى لا تضيع الكتابة. */
 type AccordionItem = { key: string; icon: string; label: string; badge?: string; content: ReactNode };
@@ -5120,6 +5262,10 @@ function AccountView({ store, token, notify, logout, go, social, whatsapp }: {
         </div>
       </div>
 
+      <div className="mt-6">
+        <PushNotifyCard token={token} notify={notify} isAdmin={me.role === "admin"} />
+      </div>
+
       {error ? <p role="alert" className="mt-4 rounded-xl bg-[var(--danger)]/10 px-4 py-3 text-sm font-semibold text-[var(--danger)]">{error}</p> : null}
 
       {/* أزرار ورموز: اضغط أي زر فيظهر قسمه */}
@@ -7384,6 +7530,10 @@ function AdminView({ store, token, notify, go, social, me, openAuth, tab, onTabC
       {adminQ.isPending ? <p className="py-10 text-center text-[var(--dim)]">جارٍ تحميل بيانات الإدارة…</p> : null}
       {adminQ.isError ? (
         <EmptyState title="تعذر تحميل لوحة الإدارة" action={<button type="button" className={goldBtn} onClick={() => void adminQ.refetch()}>إعادة المحاولة</button>} />
+      ) : null}
+
+      {tab === "overview" ? (
+        <PushNotifyCard token={token} notify={notify} isAdmin />
       ) : null}
 
       {admin && tab === "overview" ? (

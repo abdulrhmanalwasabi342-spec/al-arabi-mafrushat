@@ -133,6 +133,10 @@ CREATE TABLE IF NOT EXISTS mafrushat.seen_items(
   item_id INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE UNIQUE INDEX IF NOT EXISTS seen_items_user_item
   ON mafrushat.seen_items(user_id, item_type, item_id);
+CREATE TABLE IF NOT EXISTS mafrushat.push_subscriptions(
+  id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE, keys TEXT NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS mafrushat.media_blobs(
   key TEXT PRIMARY KEY, content_type TEXT NOT NULL, data BYTEA NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now());
@@ -251,6 +255,7 @@ const MIME: Record<string, string> = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
   ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml",
   ".ico": "image/x-icon", ".json": "application/json",
+  ".webmanifest": "application/manifest+json",
   ".woff2": "font/woff2", ".woff": "font/woff",
 };
 

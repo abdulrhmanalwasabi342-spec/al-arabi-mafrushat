@@ -1,6 +1,7 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "./sdk";
 import { asc, desc, eq } from "drizzle-orm";
 import * as schema from "./schema";
+import { sendPushToAdmins, vapidKeys } from "./push";
 
 /* ---------- helpers ---------- */
 
@@ -59,12 +60,27 @@ async function ensureFollowing(db: ReturnType<Ctx["db"]>, userId: number) {
   if (!existing) await db.insert(schema.follows).values({ userId });
 }
 
+const PUSH_TITLES: Record<string, string> = {
+  inquiry: "طلب جديد — العربي للمفروشات",
+  booking: "حجز زيارة جديد — العربي للمفروشات",
+  comment: "تعليق جديد — العربي للمفروشات",
+  user: "مستخدم جديد — العربي للمفروشات",
+  follow: "متابع جديد — العربي للمفروشات",
+  rating: "تقييم جديد — العربي للمفروشات",
+};
+
 async function notifyAdmins(db: ReturnType<Ctx["db"]>, kind: string, text: string, exceptUserId?: number) {
   const admins = await db.select().from(schema.users).where(eq(schema.users.role, "admin"));
   for (const a of admins) {
     if (exceptUserId != null && a.id === exceptUserId) continue;
     await db.insert(schema.notifications).values({ userId: a.id, kind, text });
   }
+  // إشعار هاتف فوري للمديرين (طلبات/حجوزات/تعليقات/تسجيلات)
+  await sendPushToAdmins(
+    db,
+    { title: PUSH_TITLES[kind] ?? "إشعار جديد — العربي للمفروشات", body: text, url: "/", tag: `mafrushat-${kind}` },
+    exceptUserId,
+  );
 }
 
 async function requireAdmin(ctx: Ctx, token: string) {
@@ -607,7 +623,13 @@ export const Actions = {
       const unseen = await unseenSets(db, me);
       const settingRows = await db.select().from(schema.settings);
       const settings: Record<string, string> = { ...DEFAULT_SETTINGS };
-      for (const row of settingRows) if (row.key !== "seeded") settings[row.key] = row.value;
+      // مفاتيح داخلية لا تصل الواجهة أبدًا (خصوصًا مفتاح VAPID الخاص)
+      const INTERNAL_SETTING_KEYS = new Set([
+        "seeded", "media_seeded", "vapid_public_key", "vapid_private_key",
+      ]);
+      for (const row of settingRows) {
+        if (!INTERNAL_SETTING_KEYS.has(row.key)) settings[row.key] = row.value;
+      }
       // The first seeded pin (15.354, 44.1975) sat too far east of شارع هايل;
       // until the admin saves an exact pin, serve the corrected area pin.
       if (settings.mapPinExact !== "1"
@@ -2551,6 +2573,64 @@ export const Actions = {
       await db.update(schema.users).set({ avatarBlobKey: key }).where(eq(schema.users.id, me.id));
       ctx.invalidateQueries();
       return { url: await ctx.blobs.getUrl(key) };
+    },
+  }),
+
+  /* ---------- إشعارات الهاتف (Web Push) ---------- */
+
+  getPushPublicKey: defineAction({
+    description: "Returns the VAPID public key for Web Push subscription. Requires a valid session.",
+    request: z.object({ token: tokenField }),
+    response: z.object({ publicKey: z.string() }),
+    async handler(ctx, args) {
+      await requireUser(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const keys = await vapidKeys(db);
+      return { publicKey: keys.publicKey };
+    },
+  }),
+
+  savePushSubscription: defineAction({
+    description: "Saves this device's Web Push subscription for the signed-in user (admins receive order/inquiry/booking/comment/registration alerts).",
+    request: z.object({
+      token: tokenField,
+      endpoint: z.string().url().max(2000),
+      p256dh: z.string().min(10).max(500),
+      auth: z.string().min(5).max(500),
+    }),
+    response: okSchema,
+    async handler(ctx, args): Promise<z.infer<typeof okSchema>> {
+      const me = await requireUser(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const keys = JSON.stringify({ p256dh: args.p256dh, auth: args.auth });
+      await db
+        .insert(schema.pushSubscriptions)
+        .values({ userId: me.id, endpoint: args.endpoint, keys })
+        .onConflictDoUpdate({
+          target: schema.pushSubscriptions.endpoint,
+          set: { userId: me.id, keys },
+        });
+      return { ok: true };
+    },
+  }),
+
+  deletePushSubscription: defineAction({
+    description: "Removes this device's Web Push subscription for the signed-in user.",
+    request: z.object({ token: tokenField, endpoint: z.string().url().max(2000) }),
+    response: okSchema,
+    async handler(ctx, args): Promise<z.infer<typeof okSchema>> {
+      const me = await requireUser(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .select()
+        .from(schema.pushSubscriptions)
+        .where(eq(schema.pushSubscriptions.endpoint, args.endpoint));
+      if (row && row.userId === me.id) {
+        await db
+          .delete(schema.pushSubscriptions)
+          .where(eq(schema.pushSubscriptions.id, row.id));
+      }
+      return { ok: true };
     },
   }),
 } satisfies ActionsModule;
