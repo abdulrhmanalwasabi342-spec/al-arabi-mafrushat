@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, fmtPrice, timeAgo, waMessage, useToast, Sheet, Comments } from './ui';
+import { api, fmtPrice, timeAgo, waMessage, useToast, Sheet, Comments, shareOrderCard, itemLink } from './ui';
+import { Ic } from './icons';
 import Viewer from './Viewer';
 import Admin from './Admin';
 
@@ -21,7 +22,7 @@ function PasswordField({ value, onChange, placeholder }) {
   return (
     <div className="pw">
       <input type={show ? 'text' : 'password'} value={value} onChange={onChange} placeholder={placeholder} autoComplete="current-password" />
-      <button type="button" onClick={() => setShow(!show)} aria-label="إظهار كلمة المرور">{show ? '🙈' : '👁️'}</button>
+      <button type="button" onClick={() => setShow(!show)} aria-label="إظهار كلمة المرور"><Ic n={show ? 'eyeOff' : 'eye'} s={18} /></button>
     </div>
   );
 }
@@ -53,7 +54,7 @@ function Auth({ data, refresh, toast }) {
 
   const submit = async (e) => {
     e.preventDefault(); setBusy(true); setErr('');
-    try { await api(mode === 'login' ? 'login' : 'register', f); toast('أهلًا بك في العربي للمفروشات ✨'); refresh(); }
+    try { await api(mode === 'login' ? 'login' : 'register', f); toast('أهلًا بك في العربي للمفروشات'); refresh(); }
     catch (ex) { setErr(ex.message); }
     setBusy(false);
   };
@@ -83,7 +84,7 @@ function Auth({ data, refresh, toast }) {
           {err && <div className="err">{err}</div>}
           <button className="btn" disabled={busy}>{busy ? 'جارٍ…' : mode === 'login' ? 'دخول' : 'إنشاء الحساب ومتابعة المحل'}</button>
         </form>
-        {data?.googleClientId ? <div id="gbtn" style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }} /> : null}
+        {data?.googleClientId ? (<><div className="divider"><span>أو</span></div><div id="gbtn" style={{ display: 'flex', justifyContent: 'center' }} /></>) : null}
         <div style={{ marginTop: 14, fontSize: 12.5, color: 'var(--muted)' }}>{s.address}</div>
       </div>
     </div>
@@ -108,11 +109,11 @@ function Card({ ctx, item, onOpen, unseen }) {
         {img ? (item.media_type === 'video'
           ? <video src={img} muted playsInline preload="metadata" />
           : <img src={img} alt={item.title} loading="lazy" />)
-          : <span className="ph">🛋️</span>}
-        {item.media_type === 'video' && <span className="play-ic">▶</span>}
+           : <span className="ph"><Ic n="sofa" s={40} sw={1.2} /></span>}
+        {item.media_type === 'video' && <span className="play-ic"><Ic n="play" s={34} fill="rgba(255,255,255,.92)" sw={1} /></span>}
         {unseen && <span className="badge-new">جديد</span>}
-        {item.pinned && <span className="badge-pin">📌 مثبت</span>}
-        {item.featured && <span className="badge-pin">⭐ مميز</span>}
+        {item.pinned && <span className="badge-pin"><Ic n="pin2" s={11} /> مثبت</span>}
+        {item.featured && <span className="badge-pin"><Ic n="star" s={11} fill="currentColor" /> مميز</span>}
       </div>
       <div className="body">
         <div className="title">{item.title}</div>
@@ -120,16 +121,19 @@ function Card({ ctx, item, onOpen, unseen }) {
           {item.show_price && item.price
             ? <span className="price">{fmtPrice(item.price)}</span>
             : <span>السعر عند التواصل</span>}
-          {rating && <span>⭐ {rating.avg} ({rating.c})</span>}
+          {rating && <span className="rate-mini"><Ic n="star" s={12} fill="#F2B01E" sw={1} /> {rating.avg} ({rating.c})</span>}
           {item.category_name && <span>{item.category_name}</span>}
         </div>
         <div className="iconrow">
-          <button className={`ibtn ${liked ? 'on' : ''}`} onClick={(e) => toggle('toggleReaction', e)}>
-            {liked ? '❤️' : '🤍'}<small>{data.counts[`reactions:${key}`] || 0}</small></button>
-          <button className={`ibtn fav ${faved ? 'on' : ''}`} onClick={(e) => toggle('toggleFavorite', e)}>{faved ? '🔖' : '🏷️'}</button>
+          <button className={`ibtn ${liked ? 'on' : ''}`} onClick={(e) => toggle('toggleReaction', e)} aria-label="إعجاب">
+            <Ic n="heart" s={18} fill={liked ? 'var(--red)' : 'none'} /><small>{data.counts[`reactions:${key}`] || 0}</small></button>
+          <button className="ibtn" onClick={onOpen} aria-label="التعليقات">
+            <Ic n="comment" s={18} /><small>{data.comments.filter((c) => c.target_type === item.type && c.target_id === item.id).length}</small></button>
+          <button className={`ibtn fav ${faved ? 'on' : ''}`} onClick={(e) => toggle('toggleFavorite', e)} aria-label="حفظ">
+            <Ic n="bookmark" s={17} fill={faved ? 'var(--brass)' : 'none'} /></button>
           <a className="ibtn wa" target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
             href={waMessage(data.settings, { title: item.title, type: item.type, id: item.id, price: item.price, showPrice: item.show_price })}>
-            💬</a>
+            <Ic n="whatsapp" s={19} /></a>
         </div>
       </div>
     </div>
@@ -143,6 +147,11 @@ export default function App() {
   const [catId, setCatId] = useState(null);
   const [viewer, setViewer] = useState(null); // {items, start}
   const [orderForm, setOrderForm] = useState(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [adDismissed, setAdDismissed] = useState(false);
+  const [openEntry, setOpenEntry] = useState('');
+  const [hoursOpen, setHoursOpen] = useState(false);
+  const [lastOrder, setLastOrder] = useState(null);
   const [toastMsg, toast] = useToast();
   const deepDone = useRef(false);
 
@@ -151,7 +160,12 @@ export default function App() {
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
 
-  const go = (v, p = '') => { setView(v); setPage(p); window.scrollTo({ top: 0 }); };
+  const scrollMem = useRef({});
+  const go = (v, p = '') => {
+    scrollMem.current[view + ':' + page] = window.scrollY;
+    window.history.pushState({ view: v, page: p }, '');
+    setView(v); setPage(p); window.scrollTo({ top: 0 });
+  };
   const ctx = { data, refresh, toast, go };
 
   const unseenSet = useMemo(() => {
@@ -176,10 +190,36 @@ export default function App() {
     setViewer({ items, start });
   };
   useEffect(() => {
-    const onPop = () => { setViewer(null); setOrderForm(null); };
+    const onPop = (e) => {
+      if (viewer || orderForm || notifOpen) { setViewer(null); setOrderForm(null); setNotifOpen(false); return; }
+      const st = e.state || {};
+      if (st.view) {
+        setView(st.view); setPage(st.page || '');
+        requestAnimationFrame(() => window.scrollTo({ top: scrollMem.current[st.view + ':' + (st.page || '')] || 0 }));
+      }
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [viewer, orderForm, notifOpen]);
+  // Screenshot deterrents for non-admin users (no watermark)
+  useEffect(() => {
+    if (!data?.user || data.user.role === 'admin') return;
+    const block = (e) => e.preventDefault();
+    const onKey = (e) => { if (e.key === 'PrintScreen') document.body.classList.add('blurred'); };
+    const onVis = () => document.body.classList.toggle('blurred', document.hidden);
+    document.addEventListener('contextmenu', block);
+    document.addEventListener('dragstart', block);
+    document.addEventListener('keyup', onKey);
+    document.addEventListener('visibilitychange', onVis);
+    document.body.classList.add('protect');
+    return () => {
+      document.removeEventListener('contextmenu', block);
+      document.removeEventListener('dragstart', block);
+      document.removeEventListener('keyup', onKey);
+      document.removeEventListener('visibilitychange', onVis);
+      document.body.classList.remove('protect', 'blurred');
+    };
+  }, [data?.user]);
   const closeViewer = () => { setViewer(null); if (window.history.state?.viewer) window.history.back(); };
 
   // Deep links ?product= / ?post= / ?offer=
@@ -221,7 +261,10 @@ export default function App() {
         '———————————', `📍 ${s.address}`, `واتساب: +${s.whatsapp} ✦ اتصال: ${s.phone}`,
       ].filter(Boolean).join('\n');
       window.open(`https://wa.me/${s.whatsapp}?text=${encodeURIComponent(msg)}`, '_blank');
-      toast('تم إرسال طلبك ✓'); setOrderForm(null);
+      toast('تم إرسال طلبك ✓');
+      setLastOrder({ id: r.id, kindLabel: f.kindLabel || f.kind, name: f.name, phone: f.phone, details: f.details,
+        link: f.targetType && f.targetId ? itemLink(f.targetType, f.targetId) : '' });
+      setOrderForm(null); refresh();
     } catch (ex) { toast(ex.message); }
   };
 
@@ -231,8 +274,11 @@ export default function App() {
         <img className="logo" src="/logo.jpg" alt="" onClick={() => go('home')} style={{ cursor: 'pointer' }} />
         <div className="brand"><b>{s.store_name}</b><span>{s.slogan}</span></div>
         {data.user.role === 'admin' && (
-          <button className="hbtn" onClick={() => go('admin')}>🛡️ الإدارة</button>)}
-        <a className="hbtn" href={`tel:${s.phone}`}>📞 {s.phone}</a>
+          <button className="hbtn" onClick={() => go('admin')}><Ic n="shield" s={15} /> الإدارة</button>)}
+        <button className="hbtn icon-only" aria-label="الإشعارات" onClick={() => {
+          setNotifOpen(true); api('markNotificationsRead').then(refresh).catch(() => {});
+        }}><Ic n="bell" s={17} />{data.unread > 0 && <span className="hcnt">{data.unread}</span>}</button>
+        <a className="hbtn" href={`tel:${s.phone}`}><Ic n="phone" s={15} /> {s.phone}</a>
       </div></header>
 
       <main className="main">
@@ -241,19 +287,29 @@ export default function App() {
             <img src="/logo.jpg" alt="" />
             <h1>{s.store_name}</h1>
             <p>{s.slogan}</p>
-            <p className="addr">📍 {s.address}</p>
+            <p className="addr"><Ic n="pin" s={14} /> {s.address}</p>
             <p className={status.open ? 'open-now' : 'closed-now'} style={{ fontSize: 13 }}>
               ● {status.open ? `مفتوح الآن · يغلق ${status.closes - 12} مساءً` : `مغلق الآن · يفتح ${status.opens > 12 ? status.opens - 12 + ' عصرًا' : status.opens + ' صباحًا'}`}
             </p>
             <div className="hero-btns">
-              <button className="btn" onClick={() => go('products')}>🛋️ تصفح المنتجات</button>
+              <button className="btn" onClick={() => go('products')}><Ic n="sofa" s={17} /> تصفح المنتجات</button>
               <a className="btn wa" target="_blank" rel="noreferrer"
-                href={waMessage(s, { title: 'استفسار عام عن المحل' })}>💬 واتساب</a>
-              <button className="btn ghost" onClick={() => go('page', 'contact')}>📍 الموقع والخريطة</button>
+                href={waMessage(s, { title: 'استفسار عام عن المحل' })}><Ic n="whatsapp" s={17} /> واتساب</a>
+              <button className="btn ghost" onClick={() => go('page', 'contact')}><Ic n="pin" s={16} /> الموقع والخريطة</button>
             </div>
           </div></section>
 
           <div className="wrap">
+            <section className="sec">
+              <div className="sec-head"><h2><Ic n="spark" s={19} /> الجديد وصل</h2>
+                <a onClick={() => go('posts')}>كل المنشورات ←</a></div>
+              {posts.length === 0
+                ? <div className="empty"><span className="big"><Ic n="news" s={38} /></span>لا منشورات بعد</div>
+                : <div className="grid">{posts.slice(0, 8).map((p, i) => (
+                    <Card key={p.id} ctx={ctx} item={p} unseen={unseenSet.has(`post:${p.id}`)}
+                      onOpen={() => openViewer(posts, i)} />))}</div>}
+            </section>
+
             <section className="sec">
               <div className="sec-head"><h2>أقسام المحل</h2>
                 <a onClick={() => go('products')}>كل المنتجات ←</a></div>
@@ -261,7 +317,7 @@ export default function App() {
                 {data.categories.map((c) => (
                   <div className="cat" key={c.id} onClick={() => { setCatId(c.id); go('category'); }}>
                     <div className="arch">
-                      {c.image_url ? <img src={c.image_url} alt={c.name} /> : <span className="ph">🛋️</span>}
+                      {c.image_url ? <img src={c.image_url} alt={c.name} />  : <span className="ph"><Ic n="sofa" s={40} sw={1.2} /></span>}
                       {catNewCount(c.id) > 0 && <span className="badge-new">جديد · {catNewCount(c.id)}</span>}
                     </div>
                     <span>{c.name}</span>
@@ -272,7 +328,7 @@ export default function App() {
 
             {offers.length > 0 && (
               <section className="sec">
-                <div className="sec-head"><h2>🏷️ عروض المحل</h2><a onClick={() => go('page', 'offers')}>كل العروض ←</a></div>
+                <div className="sec-head"><h2><Ic n="tag" s={19} /> عروض المحل</h2><a onClick={() => go('page', 'offers')}>كل العروض ←</a></div>
                 <div className="grid">
                   {offers.slice(0, 4).map((o, i) => (
                     <Card key={o.id} ctx={ctx} item={o} unseen={unseenSet.has(`offer:${o.id}`)}
@@ -281,24 +337,38 @@ export default function App() {
               </section>
             )}
 
-            <section className="sec">
-              <div className="sec-head"><h2>✨ الجديد وصل</h2>
-                <a onClick={() => go('posts')}>كل المنشورات ←</a></div>
-              {posts.length === 0
-                ? <div className="empty"><span className="big">📰</span>لا منشورات بعد</div>
-                : <div className="grid">{posts.slice(0, 8).map((p, i) => (
-                    <Card key={p.id} ctx={ctx} item={p} unseen={unseenSet.has(`post:${p.id}`)}
-                      onOpen={() => openViewer(posts, i)} />))}</div>}
-            </section>
 
             <section className="sec">
-              <div className="sec-head"><h2>⭐ منتجات مميزة</h2>
+              <div className="sec-head"><h2><Ic n="star" s={18} /> منتجات مميزة</h2>
                 <a onClick={() => go('products')}>كل المنتجات ←</a></div>
               <div className="grid">
                 {(products.filter((p) => p.featured).length ? products.filter((p) => p.featured) : products)
                   .slice(0, 8).map((p) => (
                     <Card key={p.id} ctx={ctx} item={p} unseen={unseenSet.has(`product:${p.id}`)}
                       onOpen={() => openViewer(products, products.findIndex((x) => x.id === p.id))} />))}
+              </div>
+            </section>
+
+            <section className="sec">
+              <div className="sec-head"><h2><Ic n="layers" s={19} /> خدمات المحل</h2></div>
+              <div className="entry-grid">
+                {[['offers', 'tag', 'العروض', 'أحدث عروض المحل مع العدّ التنازلي'],
+                  ['tour', 'film', 'جولة المحل', 'صور وفيديوهات من داخل المحل'],
+                  ['booking', 'calendar', 'حجز زيارة', 'احجز موعد زيارتك للمحل'],
+                  ['curtain', 'curtain', 'حاسبة الستائر', 'احسب قماش ستائرك بالمقاس'],
+                  ['about', 'info', 'من نحن', 'تعرّف على المحل وأقسامه'],
+                  ['faq', 'help', 'الأسئلة الشائعة', 'إجابات سريعة عن المحل'],
+                  ['contact', 'pin', 'تواصل معنا والخريطة', 'العنوان والأرقام والاتجاهات']].map(([p, ic, t, d]) => (
+                  <div key={p} className={`entry ${openEntry === p ? 'open' : ''}`}>
+                    <button className="entry-head" onClick={() => setOpenEntry(openEntry === p ? '' : p)}>
+                      <span className="entry-ic"><Ic n={ic} s={21} /></span>{t}
+                      <Ic n="chevD" s={16} style={{ marginInlineStart: 'auto', transform: openEntry === p ? 'rotate(180deg)' : 'none', transition: '.2s' }} />
+                    </button>
+                    {openEntry === p && (
+                      <div className="entry-body"><p>{d}</p>
+                        <button className="btn sm" onClick={() => go('page', p)}>فتح {t}</button></div>)}
+                  </div>
+                ))}
               </div>
             </section>
           </div>
@@ -309,20 +379,20 @@ export default function App() {
         {view === 'category' && <Catalog ctx={ctx} products={products} posts={posts} unseenSet={unseenSet}
           catNewCount={catNewCount} openViewer={openViewer} initialCat={catId} />}
         {view === 'posts' && (
-          <div className="wrap page"><h1>📰 منشورات المحل</h1>
-            {posts.length === 0 ? <div className="empty"><span className="big">📰</span>لا منشورات بعد</div>
+          <div className="wrap page"><h1><Ic n="news" s={22} /> منشورات المحل</h1>
+            {posts.length === 0 ? <div className="empty"><span className="big"><Ic n="news" s={38} /></span>لا منشورات بعد</div>
               : <div className="grid">{posts.map((p, i) => (
                   <Card key={p.id} ctx={ctx} item={p} unseen={unseenSet.has(`post:${p.id}`)}
                     onOpen={() => openViewer(posts, i)} />))}</div>}
           </div>
         )}
         {view === 'favorites' && (
-          <div className="wrap page"><h1>🔖 المفضلة</h1>
+          <div className="wrap page"><h1><Ic n="bookmark" s={22} /> المفضلة</h1>
             {(() => {
               const favs = [...products, ...posts, ...offers]
                 .filter((x) => data.mine.favorites.includes(`${x.type}:${x.id}`));
               return favs.length === 0
-                ? <div className="empty"><span className="big">🔖</span>لا عناصر محفوظة بعد — اضغط علامة الحفظ على أي منتج أو منشور</div>
+                ? <div className="empty"><span className="big"><Ic n="bookmark" s={38} /></span>لا عناصر محفوظة بعد — اضغط علامة الحفظ على أي منتج أو منشور</div>
                 : <div className="grid">{favs.map((x, i) => (
                     <Card key={`${x.type}-${x.id}`} ctx={ctx} item={x} onOpen={() => openViewer(favs, i)} />))}</div>;
             })()}
@@ -339,15 +409,20 @@ export default function App() {
           <img src="/logo.jpg" alt="" />
           <div style={{ flex: 1, minWidth: 180 }}><b>{s.store_name}</b>
             <div style={{ opacity: .85 }}>{s.slogan}</div></div>
-          <a className="cbtn" href={`tel:${s.phone}`} aria-label="اتصال">📞</a>
+          <a className="cbtn" href={`tel:${s.phone}`} aria-label="اتصال"><Ic n="phone" s={16} /></a>
           <a className="cbtn wa" target="_blank" rel="noreferrer" aria-label="واتساب"
-            href={waMessage(s, { title: 'استفسار عام' })}>💬</a>
-          <a className="cbtn" target="_blank" rel="noreferrer" href={s.facebook} aria-label="فيسبوك">f</a>
+            href={waMessage(s, { title: 'استفسار عام' })}><Ic n="whatsapp" s={17} /></a>
+          <a className="cbtn" target="_blank" rel="noreferrer" href={s.facebook} aria-label="فيسبوك"><Ic n="facebook" s={16} /></a>
         </div>
-        <div style={{ marginTop: 8 }}>📍 {s.address}</div>
-        <div className={status.open ? 'open-now' : 'closed-now'}>
-          ● {status.open ? 'مفتوح الآن' : 'مغلق الآن'} · {(s.hours || '').split('|')[0]}
-        </div>
+        <div className="faddr"><Ic n="pin" s={14} /> {s.address}</div>
+        <button className="hours-line" onClick={() => setHoursOpen(!hoursOpen)}>
+          <Ic n="clock" s={14} />
+          <span className={status.open ? 'open-now' : 'closed-now'}>
+            {status.open ? `مفتوح الآن · يغلق ${status.closes - 12} مساءً` : 'مغلق الآن'}</span>
+          <span>· ساعات العمل</span>
+          <Ic n="chevD" s={14} style={{ transform: hoursOpen ? 'rotate(180deg)' : 'none', transition: '.2s' }} />
+        </button>
+        {hoursOpen && <div className="hours-full">{(s.hours || '').split('|').map((h, i) => <div key={i}>{h}</div>)}</div>}
         <div className="links">
           {[['about', 'من نحن'], ['offers', 'العروض'], ['tour', 'جولة المحل'], ['booking', 'حجز زيارة'],
             ['curtain', 'حاسبة الستائر'], ['faq', 'الأسئلة الشائعة'], ['contact', 'تواصل معنا والخريطة']]
@@ -357,10 +432,10 @@ export default function App() {
       </div></footer>
 
       <nav className="bottombar">
-        {[['home', '🏠', 'الرئيسية'], ['products', '🛋️', 'المنتجات'], ['posts', '📰', 'المنشورات'],
-          ['favorites', '🔖', 'المفضلة'], ['account', '👤', 'حسابي']].map(([v, ic, l]) => (
+        {[['home', 'home', 'الرئيسية'], ['products', 'grid', 'المنتجات'], ['posts', 'news', 'المنشورات'],
+          ['favorites', 'bookmark', 'المفضلة'], ['account', 'user', 'حسابي']].map(([v, ic, l]) => (
           <button key={v} className={view === v ? 'on' : ''} onClick={() => go(v)}>
-            <span className="ic">{ic}</span>{l}
+            <span className="ic"><Ic n={ic} s={20} /></span>{l}
             {v === 'home' && unseenCount > 0 && <span className="cnt">{unseenCount}</span>}
           </button>
         ))}
@@ -377,9 +452,52 @@ export default function App() {
             <label>التفاصيل</label>
             <textarea rows={4} value={orderForm.details}
               onChange={(e) => setOrderForm({ ...orderForm, details: e.target.value })} />
-            <button className="btn wa" style={{ width: '100%', marginTop: 14 }}>💬 إرسال عبر واتساب</button>
+            <button className="btn wa" style={{ width: '100%', marginTop: 14 }}><Ic n="whatsapp" s={17} /> إرسال عبر واتساب</button>
           </form>
         </Sheet>
+      )}
+      {notifOpen && (
+        <Sheet title="الإشعارات" onClose={() => setNotifOpen(false)}>
+          {(data.notifications || []).length === 0
+            ? <div className="empty"><span className="big"><Ic n="bell" s={38} /></span>لا إشعارات بعد</div>
+            : data.notifications.map((n) => (
+              <div className={`notif ${n.is_read ? '' : 'unread'}`} key={n.id}
+                onClick={() => {
+                  setNotifOpen(false);
+                  const src = n.target_type === 'product' ? products : n.target_type === 'post' ? posts : offers;
+                  const idx = src.findIndex((x) => x.id === n.target_id);
+                  if (idx >= 0) openViewer(src, idx);
+                }}>
+                <span className="entry-ic"><Ic n="bell" s={17} /></span>
+                <div><b>{n.title}</b>{n.body && <div>{n.body}</div>}
+                  <small>{timeAgo(n.created_at)}</small></div>
+              </div>))}
+        </Sheet>
+      )}
+      {lastOrder && (
+        <Sheet title="تم استلام طلبك" onClose={() => setLastOrder(null)}>
+          <p>رقم طلبك <b>#{lastOrder.id}</b> — {lastOrder.kindLabel}. أرسلنا التفاصيل عبر واتساب،
+            ويمكنك أيضًا مشاركة بطاقة الطلب كصورة.</p>
+          <button className="btn" style={{ width: '100%' }} onClick={async () => {
+            try { await shareOrderCard(s, lastOrder); } catch { toast('تعذرت المشاركة'); }
+          }}><Ic n="share" s={17} /> مشاركة بطاقة الطلب</button>
+        </Sheet>
+      )}
+      {!adDismissed && (data.videoAds || []).length > 0 && data.user.role !== 'admin' &&
+        localStorage.getItem('adHideDay') !== new Date().toDateString() && (
+        <div className="ad-overlay">
+          <div className="ad-box">
+            <button className="ad-x" aria-label="إغلاق" onClick={() => setAdDismissed(true)}><Ic n="close" s={16} /></button>
+            <video src={data.videoAds[0].media_url} autoPlay muted loop playsInline />
+            {data.videoAds[0].title && <div className="ad-title">{data.videoAds[0].title}</div>}
+            <div className="rowbtns" style={{ justifyContent: 'center', marginTop: 10 }}>
+              <button className="btn sm ghost" onClick={() => {
+                localStorage.setItem('adHideDay', new Date().toDateString()); setAdDismissed(true);
+              }}>لا تُظهر اليوم</button>
+              <button className="btn sm" onClick={() => setAdDismissed(true)}>متابعة التصفح</button>
+            </div>
+          </div>
+        </div>
       )}
       {toastMsg && <div className="toast">{toastMsg}</div>}
     </div>
@@ -400,7 +518,7 @@ function Catalog({ ctx, products, posts = [], unseenSet, catNewCount, openViewer
   const catName = data.categories.find((c) => c.id === cat)?.name;
   return (
     <div className="wrap page">
-      <h1>🛋️ {catName || 'منتجات المحل'}</h1>
+      <h1><Ic n="sofa" s={23} /> {catName || 'منتجات المحل'}</h1>
       <div className="chips">
         <button className={`chip ${!cat ? 'on' : ''}`} onClick={() => setCat(null)}>الكل</button>
         {data.categories.map((c) => (
@@ -409,7 +527,7 @@ function Catalog({ ctx, products, posts = [], unseenSet, catNewCount, openViewer
           </button>
         ))}
       </div>
-      <input className="searchbar" placeholder="🔍 ابحث عن منتج…" value={search}
+      <input className="searchbar" placeholder="ابحث عن منتج…" value={search}
         onChange={(e) => setSearch(e.target.value)} />
       {catPosts.length > 0 && (<>
         <h2 style={{ color: 'var(--walnut)', fontSize: 17 }}>منشورات هذا القسم</h2>
@@ -421,7 +539,7 @@ function Catalog({ ctx, products, posts = [], unseenSet, catNewCount, openViewer
         <h2 style={{ color: 'var(--walnut)', fontSize: 17 }}>منتجات القسم</h2>
       </>)}
       {list.length === 0
-        ? <div className="empty"><span className="big">🛋️</span>لا منتجات هنا بعد</div>
+        ? <div className="empty"><span className="big"><Ic n="sofa" s={38} /></span>لا منتجات هنا بعد</div>
         : <div className="grid">{list.map((p, i) => (
             <Card key={p.id} ctx={ctx} item={p} unseen={unseenSet.has(`product:${p.id}`)}
               onOpen={() => openViewer(list, i)} />))}</div>}
@@ -440,14 +558,14 @@ function Account({ ctx, setOrderForm }) {
   const logout = async () => { await api('logout'); refresh(); };
   return (
     <div className="wrap page">
-      <h1>👤 حسابي</h1>
+      <h1><Ic n="user" s={22} /> حسابي</h1>
       <div className="panel" style={{ textAlign: 'center' }}>
         <div className="ava" style={{ width: 64, height: 64, borderRadius: '50%', background: 'var(--walnut)', color: 'var(--brass2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, fontWeight: 800, margin: '0 auto' }}>
           {(u.name || '؟')[0]}</div>
         <h3 style={{ marginBottom: 2 }}>{u.name}</h3>
         <div style={{ color: 'var(--muted)', fontSize: 13 }} dir="ltr">{u.email}</div>
         <div style={{ marginTop: 8 }}><span className="follow-badge">تتابع المحل ✓</span>
-          {u.role === 'admin' && <> <span className="tag">🛡️ مدير المحل</span></>}</div>
+          {u.role === 'admin' && <> <span className="tag"><Ic n="shield" s={12} /> مدير المحل</span></>}</div>
       </div>
       <div className="panel"><h3>بياناتي</h3>
         <label>الاسم</label><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
@@ -456,13 +574,13 @@ function Account({ ctx, setOrderForm }) {
         <button className="btn sm" style={{ marginTop: 12 }} onClick={save}>حفظ</button>
       </div>
       <div className="menu-list">
-        {u.role === 'admin' && <button onClick={() => go('admin')}>🛡️ الإدارة والداش بورد<span className="arr">←</span></button>}
-        <button onClick={() => go('favorites')}>🔖 المفضلة<span className="arr">←</span></button>
+        {u.role === 'admin' && <button onClick={() => go('admin')}><Ic n="shield" s={18} /> الإدارة والداش بورد<span className="arr">←</span></button>}
+        <button onClick={() => go('favorites')}><Ic n="bookmark" s={18} /> المفضلة<span className="arr">←</span></button>
         <button onClick={() => setOrderForm({ title: 'استفسار عام', kind: 'inquiry', kindLabel: 'استفسار', name: u.name, phone: u.phone || '', details: '' })}>
-          💬 إرسال استفسار<span className="arr">←</span></button>
-        <button onClick={() => go('page', 'booking')}>📅 حجز زيارة للمحل<span className="arr">←</span></button>
-        <button onClick={() => go('page', 'curtain')}>🪟 حاسبة الستائر<span className="arr">←</span></button>
-        <button onClick={logout} style={{ color: '#B3122B' }}>🚪 تسجيل الخروج<span className="arr">←</span></button>
+          <Ic n="whatsapp" s={18} /> إرسال استفسار<span className="arr">←</span></button>
+        <button onClick={() => go('page', 'booking')}><Ic n="calendar" s={18} /> حجز زيارة للمحل<span className="arr">←</span></button>
+        <button onClick={() => go('page', 'curtain')}><Ic n="curtain" s={18} /> حاسبة الستائر<span className="arr">←</span></button>
+        <button onClick={logout} style={{ color: '#B3122B' }}><Ic n="logout" s={18} /> تسجيل الخروج<span className="arr">←</span></button>
       </div>
     </div>
   );
@@ -493,41 +611,50 @@ function InfoPage({ ctx, page, offers, posts, unseenSet, openViewer, setOrderFor
         <h3>{s.store_name}</h3><p>{s.slogan}</p></div>
       <div className="panel">
         <p>محل {s.store_name} في صنعاء متخصص في المجالس العربية والقطنية والمغربية ومجالس الوجهين، والكنب والانتريهات والستائر — بجودة عالية وأسعار جملة الجملة.</p>
-        <p>📍 {s.address}</p>
-        <p>📞 <a href={`tel:${s.phone}`}>{s.phone}</a> · 💬 واتساب: <span dir="ltr">+{s.whatsapp}</span></p>
-        <p>🕐 {(s.hours || '').split('|').join(' · ')}</p>
+        <p><Ic n="pin" s={15} /> {s.address}</p>
+        <p><Ic n="phone" s={15} /> <a href={`tel:${s.phone}`}>{s.phone}</a> · <Ic n="whatsapp" s={15} /> واتساب: <span dir="ltr">+{s.whatsapp}</span></p>
+        <p><Ic n="clock" s={15} /> {(s.hours || '').split('|').join(' · ')}</p>
       </div>
     </div>);
   if (page === 'offers') return (
-    <div className="wrap page"><h1>🏷️ عروض المحل</h1>
-      {nextOffer && countdown && <p>⏳ ينتهي عرض «{nextOffer.title}» خلال: <span className="countdown">{countdown}</span></p>}
-      {offers.length === 0 ? <div className="empty"><span className="big">🏷️</span>لا عروض حاليًا — تابعنا ليصلك كل جديد</div>
+    <div className="wrap page"><h1><Ic n="tag" s={22} /> عروض المحل</h1>
+      {nextOffer && countdown && <p>ينتهي عرض «{nextOffer.title}» خلال: <span className="countdown">{countdown}</span></p>}
+      {offers.length === 0 ? <div className="empty"><span className="big"><Ic n="tag" s={38} /></span>لا عروض حاليًا — تابعنا ليصلك كل جديد</div>
         : <div className="grid">{offers.map((o, i) => (
             <Card key={o.id} ctx={ctx} item={o} unseen={unseenSet.has(`offer:${o.id}`)}
               onOpen={() => openViewer(offers, i)} />))}</div>}
     </div>);
   if (page === 'tour') return (
-    <div className="wrap page"><h1>🎬 جولة المحل</h1>
+    <div className="wrap page"><h1><Ic n="film" s={22} /> جولة المحل</h1>
       <p style={{ color: 'var(--muted)' }}>شاهد أحدث منشورات وفيديوهات المحل من الداخل.</p>
-      {posts.length === 0 ? <div className="empty"><span className="big">🎬</span>لا فيديوهات بعد</div>
+      {(data.gallery || []).length > 0 && (
+        <div className="grid" style={{ marginBottom: 16 }}>
+          {data.gallery.map((g, i) => (
+            <div className="card" key={g.id} onClick={() => openViewer(
+              data.gallery.map((x) => ({ id: x.id, type: 'post', title: x.caption || 'من داخل المحل', media_url: x.image_url, media_type: 'image', body: '' })), i)}>
+              <div className="thumb"><img src={g.image_url} alt={g.caption || ''} loading="lazy" /></div>
+              {g.caption && <div className="body"><div className="title">{g.caption}</div></div>}
+            </div>))}
+        </div>)}
+      {posts.length === 0 ? <div className="empty"><span className="big"><Ic n="film" s={38} /></span>لا فيديوهات بعد</div>
         : <div className="grid">{posts.map((p, i) => (
             <Card key={p.id} ctx={ctx} item={p} unseen={unseenSet.has(`post:${p.id}`)}
               onOpen={() => openViewer(posts, i)} />))}</div>}
     </div>);
   if (page === 'booking') return (
-    <div className="wrap page"><h1>📅 حجز زيارة</h1>
+    <div className="wrap page"><h1><Ic n="calendar" s={22} /> حجز زيارة</h1>
       <div className="panel"><p>احجز موعد زيارتك للمحل وسنستقبلك في الوقت المناسب لك.</p>
         <button className="btn wa" onClick={() => setOrderForm({
           title: 'حجز زيارة للمحل', kind: 'booking', kindLabel: 'حجز زيارة',
           name: data.user.name, phone: data.user.phone || '',
           details: 'أرغب بحجز زيارة للمحل في يوم: … الساعة: …',
-        })}>💬 احجز عبر واتساب</button></div>
+        })}><Ic n="whatsapp" s={17} /> احجز عبر واتساب</button></div>
     </div>);
   if (page === 'curtain') {
     const w = parseFloat(curtain.width) || 0, h = parseFloat(curtain.height) || 0;
     const fabric = w && h ? (w * 2).toFixed(1) : null;
     return (
-      <div className="wrap page"><h1>🪟 حاسبة الستائر</h1>
+      <div className="wrap page"><h1><Ic n="curtain" s={18} /> حاسبة الستائر</h1>
         <div className="panel">
           <div className="grid2">
             <div><label>عرض النافذة (متر)</label>
@@ -547,12 +674,12 @@ function InfoPage({ ctx, page, offers, posts, unseenSet, openViewer, setOrderFor
             title: 'طلب ستائر', kind: 'curtain', kindLabel: 'حاسبة الستائر',
             name: data.user.name, phone: data.user.phone || '',
             details: `ستائر ${curtain.type} — ${curtain.layers} — العرض ${curtain.width || '؟'}م × الارتفاع ${curtain.height || '؟'}م${fabric ? ` — قماش تقريبي ${fabric}م` : ''}`,
-          })}>💬 أرسل الطلب واتساب</button>
+          })}><Ic n="whatsapp" s={17} /> أرسل الطلب واتساب</button>
         </div>
       </div>);
   }
   if (page === 'faq') return (
-    <div className="wrap page faq"><h1>❓ الأسئلة الشائعة</h1>
+    <div className="wrap page faq"><h1><Ic n="help" s={22} /> الأسئلة الشائعة</h1>
       {[['أين يقع المحل؟', s.address],
         ['ما هي ساعات العمل؟', (s.hours || '').split('|').join('، ')],
         ['كيف أعرف الأسعار؟', 'الأسعار عند التواصل — اضغط زر الواتساب على أي منتج وسيصلنا استفسارك مع رابط المنتج مباشرة.'],
@@ -564,17 +691,17 @@ function InfoPage({ ctx, page, offers, posts, unseenSet, openViewer, setOrderFor
   // contact
   const lat = s.lat || '15.347926', lng = s.lng || '44.181286';
   return (
-    <div className="wrap page"><h1>📍 تواصل معنا والخريطة</h1>
+    <div className="wrap page"><h1><Ic n="pin" s={22} /> تواصل معنا والخريطة</h1>
       <div className="panel">
-        <p>📍 {s.address}</p>
-        <p>📞 اتصال: <a href={`tel:${s.phone}`}>{s.phone}</a></p>
-        <p>💬 واتساب: <a target="_blank" rel="noreferrer" href={`https://wa.me/${s.whatsapp}`} dir="ltr">+{s.whatsapp}</a></p>
-        <p>🕐 {(s.hours || '').split('|').map((h, i) => <span key={i}>{h}<br /></span>)}</p>
+        <p><Ic n="pin" s={15} /> {s.address}</p>
+        <p><Ic n="phone" s={15} /> اتصال: <a href={`tel:${s.phone}`}>{s.phone}</a></p>
+        <p><Ic n="whatsapp" s={15} /> واتساب: <a target="_blank" rel="noreferrer" href={`https://wa.me/${s.whatsapp}`} dir="ltr">+{s.whatsapp}</a></p>
+        <p><Ic n="clock" s={15} /> {(s.hours || '').split('|').map((h, i) => <span key={i}>{h}<br /></span>)}</p>
         <div className="rowbtns">
           <a className="btn wa sm" target="_blank" rel="noreferrer"
-            href={waMessage(s, { title: 'استفسار عام' })}>💬 واتساب</a>
+            href={waMessage(s, { title: 'استفسار عام' })}><Ic n="whatsapp" s={17} /> واتساب</a>
           <a className="btn dark sm" target="_blank" rel="noreferrer"
-            href={`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`}>🧭 الاتجاهات</a>
+            href={`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`}><Ic n="nav" s={15} /> الاتجاهات</a>
           <a className="btn ghost sm" target="_blank" rel="noreferrer" href={s.facebook}>فيسبوك</a>
         </div>
       </div>

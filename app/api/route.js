@@ -32,6 +32,13 @@ async function bootstrap(user) {
     'SELECT target_type,target_id,round(avg(stars),1)::float avg,count(*)::int c FROM ratings GROUP BY 1,2');
   for (const r of ratingRows) counts[`rating:${r.target_type}:${r.target_id}`] = { avg: r.avg, c: r.c };
 
+  const vads = await q('SELECT * FROM video_ads WHERE active=true ORDER BY id DESC LIMIT 5').catch(() => ({ rows: [] }));
+  const gal = await q('SELECT * FROM gallery_photos ORDER BY sort,id').catch(() => ({ rows: [] }));
+  let notifications = [], unread = 0;
+  if (user) {
+    const nr = await q('SELECT * FROM notifications WHERE user_id=$1 ORDER BY id DESC LIMIT 40', [user.id]).catch(() => ({ rows: [] }));
+    notifications = nr.rows; unread = notifications.filter((n) => !n.is_read).length;
+  }
   let mine = { reactions: [], favorites: [], ratings: {}, seen: [] };
   if (user) {
     const re = await q('SELECT target_type,target_id FROM reactions WHERE user_id=$1', [user.id]);
@@ -49,10 +56,16 @@ async function bootstrap(user) {
     user, settings, counts, mine,
     categories: cats.rows, products: prods.rows, posts: posts.rows,
     offers: offers.rows, comments: comments.rows,
+    videoAds: vads.rows, gallery: gal.rows, notifications, unread,
     googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   };
 }
 
+async function notifyAll(title, body, tt, tid, exceptId) {
+  await q(`INSERT INTO notifications(user_id,title,body,target_type,target_id)
+           SELECT id,$1,$2,$3,$4 FROM users WHERE banned=false AND id<>$5`,
+    [title, body || '', tt || '', tid || null, exceptId || 0]).catch(() => {});
+}
 async function adminOverview() {
   const one = async (sql) => (await q(sql)).rows;
   const [kpis] = await one(`SELECT
@@ -107,7 +120,27 @@ async function adminOverview() {
   const likesDetail = await one(`
     SELECT u.name, u.region, r.target_type, r.target_id, r.created_at
     FROM reactions r JOIN users u ON u.id=r.user_id ORDER BY r.created_at DESC LIMIT 30`);
-  return { kpis, feed, topUsers, topContent, regions, peakHours, growth, byCategory, ratingsByStars, ordersByKind, likesDetail };
+  const commentsLinked = await one(`
+    SELECT cm.id, cm.body, cm.hidden, cm.target_type, cm.target_id, cm.created_at, u.name, u.region
+    FROM comments cm JOIN users u ON u.id=cm.user_id ORDER BY cm.id DESC LIMIT 30`);
+  const attention = await one(`SELECT
+    (SELECT count(*)::int FROM orders WHERE status='جديد') new_orders,
+    (SELECT count(*)::int FROM comments WHERE hidden=false AND parent_id IS NULL
+       AND id NOT IN (SELECT parent_id FROM comments WHERE parent_id IS NOT NULL)) unanswered_comments,
+    (SELECT count(*)::int FROM products WHERE image_url='') products_no_image,
+    (SELECT count(*)::int FROM categories WHERE image_url='') categories_no_image,
+    (SELECT count(*)::int FROM users WHERE coalesce(region,'')='') users_no_region`);
+  const byType = await one(`
+    SELECT 'منتجات' lbl, count(*)::int c FROM products WHERE hidden=false
+    UNION ALL SELECT 'منشورات', count(*)::int FROM posts WHERE hidden=false
+    UNION ALL SELECT 'عروض', count(*)::int FROM offers WHERE hidden=false`);
+  const interactionsByKind = await one(`
+    SELECT 'إعجاب' lbl, count(*)::int c FROM reactions
+    UNION ALL SELECT 'تعليق', count(*)::int FROM comments
+    UNION ALL SELECT 'تقييم', count(*)::int FROM ratings
+    UNION ALL SELECT 'مفضلة', count(*)::int FROM favorites
+    UNION ALL SELECT 'طلب/استفسار', count(*)::int FROM orders`);
+  return { kpis, feed, topUsers, topContent, regions, peakHours, growth, byCategory, ratingsByStars, ordersByKind, likesDetail, commentsLinked, attention: attention[0], byType, interactionsByKind };
 }
 
 export async function POST(req) {
@@ -218,6 +251,12 @@ export async function POST(req) {
         const { rows } = await q(
           'INSERT INTO comments(user_id,target_type,target_id,parent_id,body) VALUES($1,$2,$3,$4,$5) RETURNING *',
           [user.id, body.targetType, body.targetId, body.parentId || null, text]);
+        if (body.parentId) {
+          const par = (await q('SELECT user_id FROM comments WHERE id=$1', [body.parentId])).rows[0];
+          if (par && par.user_id !== user.id)
+            await q('INSERT INTO notifications(user_id,title,body,target_type,target_id) VALUES($1,$2,$3,$4,$5)',
+              [par.user_id, 'رد جديد على تعليقك', `${user.name}: ${text.slice(0, 80)}`, body.targetType, body.targetId]).catch(() => {});
+        }
         return json({ ok: true, comment: { ...rows[0], user_name: user.name } });
       }
       case 'deleteComment': {
@@ -330,8 +369,11 @@ export async function POST(req) {
         if (!vals[1]) return err('عنوان المنتج مطلوب');
         if (body.id) await q(`UPDATE products SET category_id=$1,title=$2,description=$3,price=$4,show_price=$5,
           image_url=$6,images=$7,featured=$8,hidden=$9 WHERE id=$10`, [...vals, body.id]);
-        else await q(`INSERT INTO products(category_id,title,description,price,show_price,image_url,images,featured,hidden)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, vals);
+        else {
+          const r = await q(`INSERT INTO products(category_id,title,description,price,show_price,image_url,images,featured,hidden)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, vals);
+          if (!body.hidden) await notifyAll('منتج جديد وصل', vals[1], 'product', r.rows[0].id, user.id);
+        }
         return json({ ok: true });
       }
       case 'adminDeleteProduct': needAdmin(); await q('DELETE FROM products WHERE id=$1', [body.id]); return json({ ok: true });
@@ -342,8 +384,11 @@ export async function POST(req) {
           body.price === '' || body.price == null ? null : Number(body.price), !!body.showPrice, !!body.pinned, !!body.hidden];
         if (body.id) await q(`UPDATE posts SET category_id=$1,title=$2,body=$3,media_url=$4,media_type=$5,
           price=$6,show_price=$7,pinned=$8,hidden=$9 WHERE id=$10`, [...vals, body.id]);
-        else await q(`INSERT INTO posts(category_id,title,body,media_url,media_type,price,show_price,pinned,hidden)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, vals);
+        else {
+          const r = await q(`INSERT INTO posts(category_id,title,body,media_url,media_type,price,show_price,pinned,hidden)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, vals);
+          if (!body.hidden) await notifyAll('منشور جديد من المحل', body.title || '', 'post', r.rows[0].id, user.id);
+        }
         return json({ ok: true });
       }
       case 'adminDeletePost': needAdmin(); await q('DELETE FROM posts WHERE id=$1', [body.id]); return json({ ok: true });
@@ -353,7 +398,10 @@ export async function POST(req) {
           body.mediaType === 'video' ? 'video' : 'image', body.endsAt || null, !!body.hidden];
         if (!vals[0]) return err('عنوان العرض مطلوب');
         if (body.id) await q('UPDATE offers SET title=$1,body=$2,image_url=$3,media_type=$4,ends_at=$5,hidden=$6 WHERE id=$7', [...vals, body.id]);
-        else await q('INSERT INTO offers(title,body,image_url,media_type,ends_at,hidden) VALUES($1,$2,$3,$4,$5,$6)', vals);
+        else {
+          const r = await q('INSERT INTO offers(title,body,image_url,media_type,ends_at,hidden) VALUES($1,$2,$3,$4,$5,$6) RETURNING id', vals);
+          if (!body.hidden) await notifyAll('عرض جديد في المحل', vals[0], 'offer', r.rows[0].id, user.id);
+        }
         return json({ ok: true });
       }
       case 'adminDeleteOffer': needAdmin(); await q('DELETE FROM offers WHERE id=$1', [body.id]); return json({ ok: true });
@@ -368,7 +416,41 @@ export async function POST(req) {
         const p = await q('SELECT * FROM products ORDER BY id DESC');
         const po = await q('SELECT * FROM posts ORDER BY id DESC');
         const o = await q('SELECT * FROM offers ORDER BY id DESC');
-        return json({ products: p.rows, posts: po.rows, offers: o.rows });
+        const va = await q('SELECT * FROM video_ads ORDER BY id DESC').catch(() => ({ rows: [] }));
+        const ga = await q('SELECT * FROM gallery_photos ORDER BY sort,id').catch(() => ({ rows: [] }));
+        return json({ products: p.rows, posts: po.rows, offers: o.rows, videoAds: va.rows, gallery: ga.rows });
+      }
+      case 'markNotificationsRead': {
+        needAuth();
+        await q('UPDATE notifications SET is_read=true WHERE user_id=$1', [user.id]);
+        return json({ ok: true });
+      }
+      case 'adminSaveVideoAd': {
+        needAdmin();
+        if (body.id) await q('UPDATE video_ads SET title=$1,media_url=$2,active=$3 WHERE id=$4',
+          [body.title || '', body.mediaUrl || '', body.active !== false, body.id]);
+        else await q('INSERT INTO video_ads(title,media_url,active) VALUES($1,$2,$3)',
+          [body.title || '', body.mediaUrl || '', body.active !== false]);
+        return json({ ok: true });
+      }
+      case 'adminDeleteVideoAd': needAdmin(); await q('DELETE FROM video_ads WHERE id=$1', [body.id]); return json({ ok: true });
+      case 'adminSaveGallery': {
+        needAdmin();
+        if (!body.imageUrl) return err('اختر صورة');
+        await q('INSERT INTO gallery_photos(image_url,caption) VALUES($1,$2)', [body.imageUrl, body.caption || '']);
+        return json({ ok: true });
+      }
+      case 'adminDeleteGallery': needAdmin(); await q('DELETE FROM gallery_photos WHERE id=$1', [body.id]); return json({ ok: true });
+      case 'adminComments': {
+        needAdmin();
+        const { rows } = await q(`SELECT cm.*, u.name AS user_name FROM comments cm
+          JOIN users u ON u.id=cm.user_id ORDER BY cm.id DESC LIMIT 200`);
+        return json({ comments: rows });
+      }
+      case 'adminHideComment': {
+        needAdmin();
+        await q('UPDATE comments SET hidden=NOT hidden WHERE id=$1', [body.id]);
+        return json({ ok: true });
       }
       default: return err('إجراء غير معروف', 404);
     }

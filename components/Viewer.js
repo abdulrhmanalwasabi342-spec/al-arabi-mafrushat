@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api, fmtPrice, waMessage, itemLink, Sheet, Comments } from './ui';
+import { Ic } from './icons';
 
 export default function Viewer({ ctx, items, start, onClose }) {
   const { data, refresh, toast } = ctx;
@@ -42,9 +43,23 @@ export default function Viewer({ ctx, items, start, onClose }) {
     const url = itemLink(item.type, item.id);
     api('activity', { name: 'مشاركة', targetType: item.type, targetId: item.id }).catch(() => {});
     if (navigator.share) { try { await navigator.share({ title: item.title, url }); return; } catch {} }
-    try { await navigator.clipboard.writeText(url); toast('تم نسخ الرابط 🔗'); } catch { toast(url); }
+    try { await navigator.clipboard.writeText(url); toast('تم نسخ الرابط'); } catch { toast(url); }
   };
-  const onTouchStart = (e) => { touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }; };
+  const pinch = useRef(null);
+  const onTouchStart = (e) => {
+    if (e.touches.length === 2 && !isVideo) {
+      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      pinch.current = { d, zoom };
+      return;
+    }
+    touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+  const onTouchMove = (e) => {
+    if (pinch.current && e.touches.length === 2) {
+      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      setZoom(Math.min(4, Math.max(1, pinch.current.zoom * (d / pinch.current.d))));
+    }
+  };
   const onTouchEnd = (e) => {
     if (!touch.current || zoom > 1) return;
     const dx = e.changedTouches[0].clientX - touch.current.x;
@@ -61,7 +76,7 @@ export default function Viewer({ ctx, items, start, onClose }) {
   };
 
   return (
-    <div className="viewer" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+    <div className="viewer" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={(e) => { pinch.current = null; onTouchEnd(e); }}>
       <div className="media" onDoubleClick={() => !isVideo && setZoom(zoom > 1 ? 1 : 2)}>
         {isVideo ? (
           <video key={item.id} ref={videoRef} className="fill" src={item.media_url} autoPlay loop playsInline
@@ -73,27 +88,27 @@ export default function Viewer({ ctx, items, start, onClose }) {
             style={{ transform: `scale(${zoom})`, transition: 'transform .25s' }} />
         )}
       </div>
-      <button className="vclose" onClick={onClose} aria-label="إغلاق">✕</button>
+      <button className="vclose" onClick={onClose} aria-label="إغلاق"><Ic n="close" s={16} /></button>
       {isVideo && (
-        <button className="vmute" onClick={() => setMuted(!muted)} aria-label="الصوت">{muted ? '🔇' : '🔊'}</button>
+        <button className="vmute" onClick={() => setMuted(!muted)} aria-label="الصوت"><Ic n={muted ? 'mute' : 'volume'} s={17} /></button>
       )}
       {images.length > 1 && !isVideo && (
         <div className="dots">{images.map((_, i) => <i key={i} className={i === imgIdx ? 'on' : ''} />)}</div>
       )}
       <div className="rail">
-        <button className={liked ? 'on' : ''} onClick={() => toggle('toggleReaction')}>
-          {liked ? '❤️' : '🤍'}<small>{likeCount}</small>
+        <button className={liked ? 'on' : ''} onClick={() => toggle('toggleReaction')} aria-label="إعجاب">
+          <Ic n="heart" s={29} fill={liked ? 'var(--red)' : 'none'} sw={1.6} /><small>{likeCount}</small>
         </button>
-        <button onClick={() => setCommentsOpen(true)}>💬<small>{commentCount}</small></button>
-        <button className={`fav ${faved ? 'on' : ''}`} onClick={() => toggle('toggleFavorite')}>
-          {faved ? '🔖' : '🏷️'}<small>حفظ</small>
+        <button onClick={() => setCommentsOpen(true)} aria-label="التعليقات"><Ic n="comment" s={28} sw={1.6} /><small>{commentCount}</small></button>
+        <button className={`fav ${faved ? 'on' : ''}`} onClick={() => toggle('toggleFavorite')} aria-label="حفظ">
+          <Ic n="bookmark" s={27} fill={faved ? 'var(--brass2)' : 'none'} sw={1.6} /><small>حفظ</small>
         </button>
-        <button onClick={share}>↗️<small>مشاركة</small></button>
+        <button onClick={share} aria-label="مشاركة"><Ic n="share" s={27} sw={1.6} /><small>مشاركة</small></button>
         <a className="wa" style={{ fontSize: 27, display: 'flex', flexDirection: 'column', alignItems: 'center', color: '#2BE07A' }}
           href={waMessage(data.settings, { title: item.title, type: item.type, id: item.id, price: item.price, showPrice: item.show_price })}
           target="_blank" rel="noreferrer"
           onClick={() => api('activity', { name: 'تواصل واتساب', targetType: item.type, targetId: item.id }).catch(() => {})}>
-          💬<small style={{ fontSize: 11.5 }}>واتساب</small>
+          <Ic n="whatsapp" s={29} /><small style={{ fontSize: 11.5 }}>واتساب</small>
         </a>
       </div>
       <div className="cap">
