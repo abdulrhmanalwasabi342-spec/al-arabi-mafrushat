@@ -157,17 +157,19 @@ export async function POST(req) {
 
       case 'register': {
         const name = String(body.name || '').trim();
-        const email = String(body.email || '').trim().toLowerCase();
+        const ident = String(body.email || '').trim().toLowerCase();
+        const digits = ident.replace(/[^0-9]/g, '');
+        const email = ident.includes('@') ? ident : (digits.length >= 7 ? `${digits}@phone.local` : '');
         const password = String(body.password || '');
         if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || password.length < 6)
-          return err('أدخل الاسم وبريدًا صحيحًا وكلمة مرور 6 أحرف على الأقل');
+          return err('أدخل الاسم ورقم هاتف أو بريدًا صحيحًا وكلمة مرور 6 أحرف على الأقل');
         const hash = await bcrypt.hash(password, 10);
         const { rows: cnt } = await q('SELECT count(*)::int c FROM users');
         const role = cnt[0].c === 0 ? 'admin' : 'user';
         try {
           const { rows } = await q(
             'INSERT INTO users(name,email,password_hash,phone,region,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING id',
-            [name, email, hash, String(body.phone || ''), String(body.region || ''), role]);
+            [name, email, hash, String(body.phone || (ident.includes('@') ? '' : digits)), String(body.region || ''), role]);
           await q('INSERT INTO follows(user_id) VALUES($1) ON CONFLICT DO NOTHING', [rows[0].id]);
           const res = json({ ok: true, role });
           await createSession(res, rows[0].id);
@@ -178,7 +180,8 @@ export async function POST(req) {
         }
       }
       case 'login': {
-        const email = String(body.email || '').trim().toLowerCase();
+        const ident = String(body.email || '').trim().toLowerCase();
+        const email = ident.includes('@') ? ident : `${ident.replace(/[^0-9]/g, '')}@phone.local`;
         const { rows } = await q('SELECT * FROM users WHERE email=$1', [email]);
         const u = rows[0];
         if (!u || !u.password_hash || !(await bcrypt.compare(String(body.password || ''), u.password_hash)))
