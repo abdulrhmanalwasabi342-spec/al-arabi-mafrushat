@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api, fmtPrice, timeAgo, uploadFile } from './ui';
 import { Ic } from './icons';
+import ShopMap from './ShopMap';
 
 const titleOf = (data, type, id) => {
   const src = type === 'product' ? data.products : type === 'post' ? data.posts : data.offers;
@@ -253,10 +254,10 @@ export default function Admin({ ctx }) {
   const [galleryForm, setGalleryForm] = useState({ imageUrl: '', caption: '' });
   useEffect(() => { if (tab === 'التعليقات') api('adminComments').then((r) => setModComments(r.comments)).catch(() => {}); }, [tab]);
 
-  const load = () => {
-    api('adminAll').then(setAll).catch(() => {});
-    api('adminUsers').then((r) => setUsers(r.users)).catch(() => {});
-    api('adminOrders').then((r) => setOrders(r.orders)).catch(() => {});
+  const load = async () => {
+    try { setAll(await api('adminAll')); } catch {}
+    try { setUsers((await api('adminUsers')).users); } catch {}
+    try { setOrders((await api('adminOrders')).orders); } catch {}
   };
   useEffect(load, []);
   const done = (msg) => { toast(msg); setForm(null); load(); refresh(); };
@@ -474,17 +475,9 @@ export default function Admin({ ctx }) {
               <input value={settings[k] || ''} onChange={(e) => setSettings({ ...settings, [k]: e.target.value })} /></div>
           ))}
           <label>موقع المحل على الخريطة (اضغط على الخريطة لتحريك الدبوس)</label>
-          <div className="map-pick" onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            const lat0 = Number(settings.lat || 15.347926), lng0 = Number(settings.lng || 44.181286);
-            const dx = (e.clientX - r.left) / r.width - 0.5;
-            const dy = (e.clientY - r.top) / r.height - 0.5;
-            setSettings({ ...settings,
-              lat: (lat0 - dy * 0.012).toFixed(6), lng: (lng0 + dx * 0.02).toFixed(6) });
-          }}>
-            <iframe title="اختيار موقع المحل" loading="lazy" style={{ pointerEvents: 'none' }}
-              src={`https://www.openstreetmap.org/export/embed.html?bbox=${Number(settings.lng || 44.181286) - 0.01}%2C${Number(settings.lat || 15.347926) - 0.006}%2C${Number(settings.lng || 44.181286) + 0.01}%2C${Number(settings.lat || 15.347926) + 0.006}&layer=mapnik&marker=${settings.lat || 15.347926}%2C${settings.lng || 44.181286}`} />
-          </div>
+          <ShopMap picker height={260} lat={settings.lat} lng={settings.lng}
+            onPick={(la, ln) => setSettings((st) => ({ ...st, lat: la, lng: ln }))} />
+          <div className="sub" style={{ marginTop: 6 }}>اضغط على الخريطة أو اسحب الدبوس لتحديد موقع المحل بدقة</div>
           <div className="ok">رابط الموقع لتسجيل جوجل (Authorized JavaScript origin):
             <b dir="ltr"> {typeof window !== 'undefined' ? window.location.origin : ''}</b></div>
           <button className="btn" style={{ marginTop: 14 }}

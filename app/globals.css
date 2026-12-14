@@ -395,3 +395,9 @@ th{color:var(--muted);font-size:12.5px}
 @media(max-width:1023px){.hdesk{display:none!important}.brand span{display:none}}
 
 @media(max-width:1023px){.hwa-txt{display:none}.hwa{padding:8px 13px}.brand b{font-size:16.5px}}
+.shop-map{width:100%;border-radius:20px;border:1px solid var(--border);z-index:1;overflow:hidden}
+.shop-map .leaflet-control-attribution{font-size:8px;background:rgba(255,253,248,.75);color:#7A6450}
+.shop-pin{background:none;border:none}
+.shop-pin-dot{display:block;width:24px;height:24px;margin:0 auto;background:#b23a2e;border:3px solid #FAF3E7;
+  border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 4px 10px rgba(42,25,14,.45)}
+.shop-pin-dot::after{content:'';display:block;width:8px;height:8px;margin:5px;background:#D9B36A;border-radius:50%}

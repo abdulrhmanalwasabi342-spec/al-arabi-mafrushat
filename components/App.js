@@ -4,6 +4,7 @@ import { api, fmtPrice, timeAgo, waMessage, useToast, Sheet, Comments, shareOrde
 import { Ic } from './icons';
 import Viewer from './Viewer';
 import Admin from './Admin';
+import ShopMap from './ShopMap';
 
 const normProduct = (p) => ({ ...p, type: 'product', media_url: p.image_url, media_type: 'image', body: p.description });
 const normPost = (p) => ({ ...p, type: 'post' });
@@ -785,7 +786,6 @@ function InfoPage({ ctx, page, offers, posts, unseenSet, openViewer, setOrderFor
           <a className="btn ghost sm" target="_blank" rel="noreferrer" href={s.facebook}>فيسبوك</a>
         </div>
       </div>
-      <iframe className="map" title="خريطة المحل" loading="lazy"
-        src={`https://www.openstreetmap.org/export/embed.html?bbox=${Number(lng) - 0.01}%2C${Number(lat) - 0.006}%2C${Number(lng) + 0.01}%2C${Number(lat) + 0.006}&layer=mapnik&marker=${lat}%2C${lng}`} />
+      <ShopMap lat={lat} lng={lng} title={s.store_name} address={s.address} />
     </div>);
 }
