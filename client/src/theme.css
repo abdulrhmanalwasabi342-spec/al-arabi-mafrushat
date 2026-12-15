@@ -194,3 +194,17 @@ body.no-save img, body.no-save video {
 }
 body.no-save { -webkit-touch-callout: none; }
 body.no-save input, body.no-save textarea { -webkit-touch-callout: default; user-select: text; -webkit-user-select: text; }
+
+/* ===== كثافة الجوال: مثل تخطيط الكمبيوتر في لقطة المالك =====
+   بطاقات أصغر وثلاثة أعمدة ومساحات أضيق حتى لا يبدو الموقع متزاحمًا
+   على الهاتف؛ أهداف اللمس تبقى ٣٦px على الأقل وسطح المكتب كما هو */
+@media (max-width: 640px) {
+  body { font-size: 15px; line-height: 1.55; }
+  button, [role="button"], summary { min-height: 2.25rem; }
+  .btn-gold, .btn-wa, .btn-ghost {
+    min-height: 40px; padding: .45rem .95rem;
+    border-radius: 12px; font-size: 14px; gap: .4rem;
+  }
+  .icon-btn { width: 36px; height: 36px; min-height: 36px; }
+  .chip { min-height: 36px; padding: .35rem .85rem; font-size: 13.5px; }
+}

@@ -1096,7 +1096,7 @@ function useMarkSeenOnOpen(
 }
 function NewBadge({ count }: { count?: number }) {
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#a93226]/95 px-2.5 py-0.5 text-[11px] font-bold leading-tight text-white shadow-sm ring-1 ring-white/25">
+    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#a93226]/95 px-2 py-0.5 text-[10px] sm:px-2.5 sm:text-[11px] font-bold leading-tight text-white shadow-sm ring-1 ring-white/25">
       <Icon name="sparkle" size={11} /> جديد{count && count > 1 ? ` · ${count}` : ""}
     </span>
   );
@@ -1382,7 +1382,7 @@ const goldBtn = "btn-gold";
 const greenBtn = "btn-wa";
 const ghostBtn = "btn-ghost";
 /* شبكة موحدة لكل الصفحات: نفس الهوامش والإيقاع العمودي، والعرض حسب نوع المحتوى */
-const pageCls = "mx-auto w-full max-w-6xl px-4 pt-6 sm:px-6 sm:pt-8";
+const pageCls = "mx-auto w-full max-w-6xl px-3 pt-4 sm:px-6 sm:pt-8";
 const pageMidCls = "mx-auto w-full max-w-4xl px-4 pt-6 sm:px-6 sm:pt-8";
 const pageNarrowCls = "mx-auto w-full max-w-2xl px-4 pt-6 sm:px-6 sm:pt-8";
 const cardCls = "rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm sm:p-6";
@@ -1604,17 +1604,18 @@ function ImageThumb({ src, alt, title, onOpen, className = "aspect-[4/3] max-h-[
    تنكمش الشاشة المرئية بينما يبقى التخطيط كما هو، فتختفي الحقول
    السفلية خلف اللوحة. نتتبع visualViewport لنرفع ورقة التعليقات
    فوق اللوحة ونبقي حقل الكتابة ظاهرًا دائمًا. */
-function useKeyboardInset(): { inset: number; visibleHeight: number } {
+function useKeyboardInset(): { inset: number; visibleHeight: number; offsetTop: number } {
   const [state, setState] = useState(() => ({
     inset: 0,
     visibleHeight: typeof window !== "undefined" ? window.innerHeight : 800,
+    offsetTop: 0,
   }));
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
     const update = () => {
       const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-      setState({ inset, visibleHeight: vv.height });
+      setState({ inset, visibleHeight: vv.height, offsetTop: vv.offsetTop });
     };
     update();
     vv.addEventListener("resize", update);
@@ -1636,14 +1637,16 @@ function CommentsSheet({ title, onClose, header, children, footer }: {
   children: ReactNode;
   footer: ReactNode;
 }) {
-  const { inset, visibleHeight } = useKeyboardInset();
+  const { inset, visibleHeight, offsetTop } = useKeyboardInset();
+  /* مع لوحة المفاتيح: الورقة ملتصقة بأسفل الشاشة المرئية نفسها
+     (قمتها عند offsetTop وارتفاعها بقية المرئي) فلا ترتفع كلها
+     ولا يختفي حقل الكتابة خلف اللوحة؛ وبدونها ورقة سفلية عادية */
+  const keyboardOpen = inset > 40;
   return (
-    <div className="fadein absolute inset-x-0 z-10 flex flex-col rounded-t-[1.75rem] bg-[var(--surface)] text-[var(--text)] shadow-2xl"
-      style={{
-        bottom: inset,
-        maxHeight: Math.min(visibleHeight * 0.94, visibleHeight - 8),
-        height: inset > 0 ? Math.min(visibleHeight * 0.94, visibleHeight - 8) : undefined,
-      }}
+    <div className="fadein absolute inset-x-0 z-30 flex flex-col overflow-hidden rounded-t-[1.75rem] bg-[var(--surface)] text-[var(--text)] shadow-2xl"
+      style={keyboardOpen
+        ? { top: offsetTop + 10, height: Math.max(300, visibleHeight - 10) }
+        : { bottom: 0, height: "78dvh", maxHeight: Math.max(300, visibleHeight - 8) }}
       role="dialog" aria-label="التعليقات والتقييم">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3">
         <p className="font-display text-lg font-bold">{title}</p>
@@ -1860,8 +1863,8 @@ function PhotoViewer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
     }
   }
 
-  const railBtn = "flex h-12 w-12 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur transition active:scale-90";
-  const railLabel = "mt-0.5 text-center text-xs font-bold text-white drop-shadow";
+  const railBtn = "flex h-11 w-11 min-h-11 items-center justify-center rounded-full bg-black/45 text-white ring-1 ring-white/15 backdrop-blur transition active:scale-90";
+  const railLabel = "mt-1 text-center text-[11px] font-bold leading-none text-white drop-shadow";
   const chromeCls = `transition-opacity duration-300 ${showChrome ? "opacity-100" : "pointer-events-none opacity-0"}`;
 
   return (
@@ -1910,7 +1913,7 @@ function PhotoViewer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
         </div>
 
         {/* أزرار جانبية داخل العارض — تختفي أثناء التقريب */}
-        <div className={`absolute bottom-40 end-3 z-20 flex flex-col items-center gap-4 ${chromeCls}`}>
+        <div className={`absolute bottom-[7.5rem] end-3 z-20 flex flex-col items-center gap-2.5 transition-opacity ${sheetOpen ? "pointer-events-none opacity-0" : ""} ${chromeCls}`}>
           {socialTarget ? (
             <>
               <div className="relative flex flex-col items-center">
@@ -1976,7 +1979,7 @@ function PhotoViewer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
           </div>
           <div className="flex flex-col items-center">
             <a href={whatsappHref} target="_blank" rel="noreferrer" aria-label="اطلب عبر واتساب"
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-[#128c4b]/90 text-white shadow-lg backdrop-blur transition active:scale-90">
+              className="flex h-11 w-11 min-h-11 items-center justify-center rounded-full bg-[#128c4b]/90 text-white shadow-lg ring-1 ring-white/15 backdrop-blur transition active:scale-90">
               <Icon name="whats" size={24} />
             </a>
             <span className={railLabel}>واتساب</span>
@@ -2345,8 +2348,8 @@ function ReelsPlayer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, sheetOpen]);
 
-  const railBtn = "flex h-12 w-12 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur transition active:scale-90";
-  const railLabel = "mt-0.5 text-center text-xs font-bold text-white drop-shadow";
+  const railBtn = "flex h-11 w-11 min-h-11 items-center justify-center rounded-full bg-black/45 text-white ring-1 ring-white/15 backdrop-blur transition active:scale-90";
+  const railLabel = "mt-1 text-center text-[11px] font-bold leading-none text-white drop-shadow";
 
   return (
     <div className="fadein fixed inset-0 z-[85] bg-black" role="dialog" aria-modal="true" aria-label={`مشغّل فيديو: ${item.title}`}>
@@ -2401,7 +2404,7 @@ function ReelsPlayer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
         </div>
 
         {/* أزرار جانبية داخل المشغّل */}
-        <div className="absolute bottom-36 end-3 z-20 flex flex-col items-center gap-4">
+        <div className={`absolute bottom-28 end-3 z-20 flex flex-col items-center gap-2.5 transition-opacity ${sheetOpen ? "pointer-events-none opacity-0" : ""}`}>
           {item.targetType && item.targetId != null ? (
             <>
               <div className="relative flex flex-col items-center">
@@ -2455,7 +2458,7 @@ function ReelsPlayer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
           {item.whatsappHref ? (
             <div className="flex flex-col items-center">
               <a href={item.whatsappHref} target="_blank" rel="noreferrer" aria-label="اطلب عبر واتساب"
-                className="flex h-12 w-12 items-center justify-center rounded-full bg-[#128c4b]/90 text-white shadow-lg backdrop-blur transition active:scale-90">
+                className="flex h-11 w-11 min-h-11 items-center justify-center rounded-full bg-[#128c4b]/90 text-white shadow-lg ring-1 ring-white/15 backdrop-blur transition active:scale-90">
                 <Icon name="whats" size={24} />
               </a>
               <span className={railLabel}>واتساب</span>
@@ -2700,14 +2703,14 @@ function PriceFields({ price, currency, showPrice, onChange, hint }: {
 
 function SectionTitle({ title, sub }: { title: string; sub?: string }) {
   return (
-    <div className="mb-4 text-center sm:mb-6">
+    <div className="mb-3 text-center sm:mb-6">
       <div className="mb-1.5 flex items-center justify-center gap-3 text-[var(--gold)] sm:mb-2">
         <span className="h-px w-10 bg-[var(--gold)]" />
         <Icon name="sparkle" size={16} />
         <span className="h-px w-10 bg-[var(--gold)]" />
       </div>
-      <h2 className="font-display text-2xl font-bold leading-tight sm:text-3xl">{title}</h2>
-      {sub ? <p className="mx-auto mt-0.5 max-w-md text-[13.5px] leading-relaxed text-[var(--dim)] sm:mt-1 sm:text-[15px]">{sub}</p> : null}
+      <h2 className="whitespace-nowrap font-display text-[21px] font-bold leading-tight sm:text-3xl">{title}</h2>
+      {sub ? <p className="mx-auto mt-0.5 max-w-md text-[12.5px] leading-relaxed text-[var(--dim)] sm:mt-1 sm:text-[15px]">{sub}</p> : null}
     </div>
   );
 }
@@ -2738,7 +2741,7 @@ function ProductCard({ p, categoryName, isFav, onOpen, onFav, whatsapp, rating, 
   const img = productImage(p);
   const openPhoto = usePhotoViewer();
   return (
-    <article className="group flex h-full flex-col overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-sm transition hover:shadow-xl">
+    <article className="group flex h-full flex-col overflow-hidden rounded-2xl border sm:rounded-3xl border-[var(--border)] bg-[var(--surface)] shadow-sm transition hover:shadow-xl">
       <div className="relative">
         <button type="button"
           onClick={() => (img && photoFeed?.length
@@ -2757,11 +2760,11 @@ function ProductCard({ p, categoryName, isFav, onOpen, onFav, whatsapp, rating, 
           )}
         </button>
         {p.videoUrl ? (
-          <span className="absolute bottom-3 end-3 inline-flex items-center gap-1 rounded-full bg-black/65 px-3 py-1 text-xs font-bold text-white">
+          <span className="absolute bottom-1.5 end-1.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] sm:bottom-3 sm:end-3 sm:px-3 sm:py-1 sm:text-xs font-bold text-white">
             <Icon name="play" size={12} /> فيديو
           </span>
         ) : null}
-        <span className="absolute top-3 start-3 flex flex-col items-start gap-1.5">
+        <span className="absolute top-1.5 start-1.5 flex flex-col items-start gap-1 sm:top-3 sm:start-3 sm:gap-1.5">
           {p.isNewForMe ? <NewBadge /> : null}
           {p.featured ? (
             <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-[var(--walnut)]/85 px-2.5 py-0.5 text-[10.5px] font-bold leading-tight text-[#D9B36A] ring-1 ring-[#B98A3E]/50">
@@ -2770,29 +2773,29 @@ function ProductCard({ p, categoryName, isFav, onOpen, onFav, whatsapp, rating, 
           ) : null}
         </span>
         {!p.available ? (
-          <span className="absolute bottom-3 start-3 rounded-full bg-[var(--danger)] px-3 py-1 text-xs font-bold text-white">غير متوفر حاليًا</span>
+          <span className="absolute bottom-1.5 start-1.5 rounded-full bg-[var(--danger)] px-2 py-0.5 text-[10px] sm:bottom-3 sm:start-3 sm:px-3 sm:py-1 sm:text-xs font-bold text-white">غير متوفر حاليًا</span>
         ) : null}
         <button type="button" onClick={onFav} aria-label={isFav ? "إزالة من المفضلة" : "إضافة إلى المفضلة"}
-          className={`absolute top-2.5 end-2.5 flex h-11 w-11 items-center justify-center rounded-full shadow-sm backdrop-blur-sm transition active:scale-90 sm:top-3 sm:end-3 ${isFav ? "bg-white/95 text-[#e11d48] ring-1 ring-[#e11d48]/40" : "bg-black/35 text-white ring-1 ring-white/25 hover:bg-black/50"}`}>
+          className={`absolute top-1.5 end-1.5 flex h-8 w-8 min-h-8 items-center justify-center rounded-full shadow-sm backdrop-blur-sm transition active:scale-90 sm:top-3 sm:end-3 sm:h-11 sm:min-h-11 sm:w-11 ${isFav ? "bg-white/95 text-[#e11d48] ring-1 ring-[#e11d48]/40" : "bg-black/35 text-white ring-1 ring-white/25 hover:bg-black/50"}`}>
           <Icon name="heart" size={17} filled={isFav} />
         </button>
       </div>
-      <div className="flex flex-1 flex-col p-3">
-        {categoryName ? <p className="truncate text-[11px] font-semibold text-[var(--accent-strong)]">{categoryName}</p> : null}
+      <div className="flex flex-1 flex-col p-2 sm:p-3">
+        {categoryName ? <p className="truncate text-[10px] font-semibold text-[var(--accent-strong)] sm:text-[11px]">{categoryName}</p> : null}
         <button type="button" onClick={onOpen} className="mt-0.5 block min-h-0 text-start" aria-label={`عرض ${p.name}`}>
-          <h3 className="line-clamp-2 font-display text-[15px] font-bold leading-snug">{p.name}</h3>
+          <h3 className="line-clamp-2 font-display text-[12.5px] font-bold leading-snug sm:text-[15px]">{p.name}</h3>
         </button>
         {p.ratingCount > 0 ? (
-          <p className="mt-1 flex items-center gap-1 text-[13px] font-bold text-[#C08A2D]">
+          <p className="mt-0.5 flex items-center gap-1 text-[11px] font-bold text-[#C08A2D] sm:mt-1 sm:text-[13px]">
             <Icon name="star" size={14} filled /> {p.ratingAvg}
             <span className="font-semibold text-[var(--dim)]">({p.ratingCount})</span>
           </p>
         ) : null}
-        <div className="mt-auto flex items-center justify-between gap-2 pt-2.5">
-          <span className={`min-w-0 truncate font-bold ${!hasPrice(p) ? "text-[12px] leading-tight text-[var(--accent-strong)]" : "text-[15px] text-[var(--text)]"}`}>{priceText(p)}</span>
+        <div className="mt-auto flex items-center justify-between gap-1.5 pt-1.5 sm:gap-2 sm:pt-2.5">
+          <span className={`min-w-0 leading-tight sm:truncate font-bold ${!hasPrice(p) ? "text-[10.5px] leading-tight text-[var(--accent-strong)] sm:text-[12px]" : "text-[13px] text-[var(--text)] sm:text-[15px]"}`}>{priceText(p)}</span>
           <a href={waLink(whatsapp, waProduct(p, categoryName, rating, storeOpts))} target="_blank" rel="noreferrer"
             aria-label={`استفسر واتساب عن ${p.name}`} title="استفسر واتساب"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#128c4b]/90 text-white shadow transition active:scale-95">
+            className="flex h-8 w-8 min-h-8 shrink-0 items-center justify-center rounded-full bg-[#128c4b]/90 text-white shadow transition active:scale-95 sm:h-11 sm:min-h-11 sm:w-11">
             <Icon name="whats" size={18} />
           </a>
         </div>
@@ -3557,12 +3560,12 @@ export function App() {
     <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       {/* header — شريط واحد أنيق: روابط رئيسية + «المزيد» */}
       <header className="sticky top-0 z-40 border-b border-[#B98A3E]/35 bg-[#2A190E]/92 pt-safe shadow-[0_10px_35px_-15px_rgba(0,0,0,.8)] backdrop-blur-xl">
-        <div className="relative mx-auto flex max-w-6xl items-center gap-2 px-3 py-2 sm:gap-3 sm:px-4">
+        <div className="relative mx-auto flex max-w-6xl items-center gap-1.5 px-2.5 py-1.5 sm:gap-3 sm:px-4 sm:py-2">
           <button type="button" onClick={() => navigate({ kind: "home" })} aria-label="العودة للرئيسية"
-            className="flex min-h-11 shrink-0 items-center gap-2.5 text-start transition active:scale-95">
-<Logo size={46} />
+            className="flex min-h-9 shrink-0 items-center gap-2 text-start sm:min-h-11 sm:gap-2.5 transition active:scale-95">
+<span className="-m-[5px] block scale-[.8] sm:m-0 sm:scale-100"><Logo size={46} /></span>
             <span className="leading-tight">
-              <span className="block font-display text-lg font-bold text-[#FAF3E7] sm:text-xl">{storeName}</span>
+              <span className="block font-display text-[15px] font-bold leading-tight text-[#FAF3E7] sm:text-xl">{storeName}</span>
               <span className="hidden text-[11px] font-semibold text-[#CBB59A] sm:block">{s.slogan}</span>
             </span>
           </button>
@@ -3593,7 +3596,7 @@ export function App() {
             </button>
           </nav>
 
-          <div className="ms-auto flex shrink-0 items-center gap-1.5 lg:ms-0">
+          <div className="ms-auto flex shrink-0 items-center gap-1 sm:gap-1.5 lg:ms-0">
             <button type="button" aria-label="المفضلة"
               onClick={() => (me ? navigate({ kind: "favorites" }) : openAuth())}
               className={`icon-btn hidden sm:inline-flex ${view.kind === "favorites" ? "is-active" : ""} ${store.favoriteIds.length ? "!text-[#ff3355]" : ""}`}>
@@ -3615,7 +3618,7 @@ export function App() {
             ) : null}
             {isAdmin ? (
               <button type="button" onClick={() => navigate({ kind: "admin" })} aria-label="الإدارة"
-                className={`inline-flex h-11 items-center gap-1.5 rounded-xl px-3 font-bold ring-1 ring-[#B98A3E]/70 transition active:scale-95 ${view.kind === "admin"
+                className={`inline-flex h-9 min-h-9 items-center gap-1.5 rounded-xl px-2.5 font-bold ring-1 sm:h-11 sm:min-h-11 sm:px-3 ring-[#B98A3E]/70 transition active:scale-95 ${view.kind === "admin"
                   ? "bg-gradient-to-b from-[#D9B36A] to-[#B98A3E] text-[#3B2416]"
                   : "bg-[#B98A3E]/15 text-[#D9B36A] hover:bg-[#B98A3E]/30"}`}>
                 <Icon name="shield" size={18} />
@@ -3779,13 +3782,13 @@ export function App() {
 
       {/* mobile bottom nav — شريط تطبيق سفلي */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-[#B98A3E]/35 bg-[#2A190E]/95 pb-safe shadow-[0_-10px_35px_-15px_rgba(0,0,0,.8)] backdrop-blur-xl md:hidden" aria-label="التنقل">
-        <div className="grid grid-cols-5 px-1 pb-1 pt-0.5">
+        <div className="grid grid-cols-5 px-1 pb-0.5 pt-0.5">
           {bottomNav.map((item) => (
             <button key={item.key} type="button" onClick={item.action} onPointerDown={() => prefetchFor(item.key)}
               aria-label={item.key === "home" && item.badge ? `${item.label} — ${item.badge} جديد لم تفتحه بعد` : item.label}
               aria-current={item.active ? "page" : undefined}
-              className="relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 py-1 transition active:scale-95">
-              <span className={`relative flex h-6 w-11 items-center justify-center rounded-full transition ${item.active
+              className="relative flex min-h-[46px] flex-col items-center justify-center gap-0.5 py-0.5 transition active:scale-95">
+              <span className={`relative flex h-5 w-10 items-center justify-center rounded-full sm:h-6 sm:w-11 transition ${item.active
                 ? "bg-gradient-to-b from-[#D9B36A] to-[#B98A3E] text-[#3B2416] shadow-md ring-1 ring-[#F5E7C8]/50"
                 : "text-[#CBB59A]"}`}>
                 {item.key === "favorites" && (item.active || item.badge) ? (
@@ -3795,7 +3798,7 @@ export function App() {
                 )}
                 {item.badge ? <span className="absolute -top-1.5 end-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--danger)] px-0.5 text-[10px] font-bold leading-none text-white ring-2 ring-[#2A190E]">{item.badge}</span> : null}
               </span>
-              <span className={`text-[11px] font-bold leading-tight ${item.active ? "text-[#D9B36A]" : "text-[#CBB59A]"}`}>{item.label}</span>
+              <span className={`text-[10.5px] font-bold leading-tight ${item.active ? "text-[#D9B36A]" : "text-[#CBB59A]"}`}>{item.label}</span>
             </button>
           ))}
         </div>
@@ -3862,38 +3865,38 @@ function HomeView({ store, whatsapp, catName, toggleFav, go, ...socialProps }: S
     <div>
       {/* hero */}
       <section className="relative overflow-hidden">
-        <img src={majlis1} alt="مجلس عربي فاخر بإطار ذهبي وستائر أنيقة" className="h-[calc(100dvh-8.75rem)] max-h-[780px] min-h-[540px] w-full object-cover object-center sm:h-[78dvh] sm:min-h-[560px]" />
+        <img src={majlis1} alt="مجلس عربي فاخر بإطار ذهبي وستائر أنيقة" className="h-[60dvh] max-h-[540px] min-h-[420px] w-full object-cover object-center sm:h-[78dvh] sm:max-h-[780px] sm:min-h-[560px]" />
         <div className="absolute inset-0 bg-gradient-to-t from-[#1D1007] via-[#1D1007]/45 to-[#1D1007]/20" />
-        <div className="absolute inset-0 flex flex-col items-center justify-end px-4 pb-5 pt-6 text-center text-[#FAF3E7] sm:px-5 sm:pb-10">
-          <div className="rise mb-2"><Logo size={92} /></div>
-          <p className="rise mb-2 inline-flex items-center gap-2 rounded-full border border-[#B98A3E]/60 bg-black/35 px-4 py-1.5 text-sm font-semibold text-[#D9B36A]">
+        <div className="absolute inset-0 flex flex-col items-center justify-end px-3 pb-3.5 pt-4 sm:px-5 sm:pb-10 sm:pt-6 text-center text-[#FAF3E7] sm:px-5 sm:pb-10">
+          <div className="rise -my-2.5 mb-0 scale-[.78] sm:my-0 sm:mb-2 sm:scale-100"><Logo size={92} /></div>
+          <p className="rise mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-[#B98A3E]/60 bg-black/35 px-3 py-1 text-[12px] sm:mb-2 sm:gap-2 sm:px-4 sm:py-1.5 sm:text-sm font-semibold text-[#D9B36A]">
             <Icon name="pin" size={15} /> صنعاء — شارع 16، القبة الخضراء
           </p>
-          <h1 className="rise font-display text-[40px] font-bold leading-[1.2] drop-shadow-lg min-[400px]:text-[44px] sm:text-6xl sm:leading-tight" style={{ animationDelay: ".08s" }}>
+          <h1 className="rise font-display text-[30px] font-bold leading-[1.2] drop-shadow-lg min-[400px]:text-[33px] sm:text-6xl sm:leading-tight" style={{ animationDelay: ".08s" }}>
             {s.storeName}
           </h1>
-          <p className="rise mt-1.5 font-display text-[21px] leading-snug text-[#D9B36A] sm:mt-2 sm:text-2xl" style={{ animationDelay: ".16s" }}>{s.slogan}</p>
-          <p className="rise mt-2.5 max-w-xl text-[15px] leading-relaxed text-[#F3E7D3] sm:mt-3" style={{ animationDelay: ".24s" }}>
+          <p className="rise mt-1 font-display text-[17px] leading-snug text-[#D9B36A] sm:mt-1.5 sm:text-[21px] sm:mt-2 sm:text-2xl" style={{ animationDelay: ".16s" }}>{s.slogan}</p>
+          <p className="rise mt-1.5 max-w-xl text-[13px] leading-relaxed text-[#F3E7D3] sm:mt-2.5 sm:text-[15px] sm:mt-3" style={{ animationDelay: ".24s" }}>
             مجالس عربية وقطنية ومغربية ومجالس وجهين، كنب وانتريهات وستائر — تفصيل حسب طلبك ومعاينة في المحل.
           </p>
-          <div className="rise mt-5 grid w-full max-w-md grid-cols-2 gap-2.5 sm:mt-6 sm:max-w-none sm:flex sm:flex-wrap sm:items-center sm:justify-center sm:gap-3" style={{ animationDelay: ".32s" }}>
-            <button type="button" onClick={() => go({ kind: "catalog", categoryId: null })} className={`${goldBtn} whitespace-nowrap px-3 py-2.5 text-[15px] sm:px-6 sm:text-base`}>
+          <div className="rise mt-3 grid w-full max-w-md grid-cols-3 gap-1.5 sm:mt-5 sm:gap-2.5 sm:mt-6 sm:max-w-none sm:flex sm:flex-wrap sm:items-center sm:justify-center sm:gap-3" style={{ animationDelay: ".32s" }}>
+            <button type="button" onClick={() => go({ kind: "catalog", categoryId: null })} className={`${goldBtn} whitespace-nowrap px-1 py-2 text-[12px] sm:px-6 sm:py-2.5 sm:text-base`}>
               <Icon name="grid" size={18} /> تصفح المنتجات
             </button>
             <a href={waLink(whatsapp, waGeneral("أريد الاستفسار عن منتجاتكم وأسعارها.", waStoreOpts(store)))} target="_blank" rel="noreferrer"
-              className={`${greenBtn} whitespace-nowrap px-3 py-2.5 text-[15px] sm:px-6 sm:text-base`}>
+              className={`${greenBtn} whitespace-nowrap px-1 py-2 text-[12px] sm:px-6 sm:py-2.5 sm:text-base`}>
               <Icon name="whats" size={18} /> اطلب واتساب
             </a>
             {/* صاحب الحساب متابع دائمًا — شارة حالة فقط، بلا إلغاء متابعة */}
-            <span role="status" className="col-span-2 inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-[14px] border border-[#B98A3E]/55 bg-black/40 px-3 py-2.5 text-[15px] font-semibold text-[#FAF3E7] backdrop-blur-sm sm:col-span-1 sm:px-6 sm:text-base">
+            <span role="status" className="inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-[12px] border border-[#B98A3E]/55 bg-black/40 px-1.5 py-2 text-[12.5px] sm:min-h-11 sm:gap-2 sm:rounded-[14px] sm:px-6 sm:py-2.5 sm:text-base font-semibold text-[#FAF3E7] backdrop-blur-sm">
               <span className="text-[#e11d48]"><Icon name="heart" size={18} filled /></span> تتابع المحل ✓
             </span>
           </div>
-          <div className="rise mt-4 grid w-full max-w-md grid-cols-4 gap-1.5 text-[12.5px] font-bold leading-tight sm:mt-7 sm:flex sm:max-w-none sm:flex-wrap sm:justify-center sm:gap-2 sm:text-sm" style={{ animationDelay: ".4s" }}>
-            <span className="flex items-center justify-center rounded-2xl bg-white/12 px-1.5 py-2 text-center backdrop-blur sm:rounded-full sm:px-4 sm:py-1.5">{store.categories.length} أقسام</span>
-            <span className="flex items-center justify-center rounded-2xl bg-white/12 px-1.5 py-2 text-center backdrop-blur sm:rounded-full sm:px-4 sm:py-1.5">{store.products.length} منتج</span>
-            <span className="flex items-center justify-center rounded-2xl bg-white/12 px-1.5 py-2 text-center backdrop-blur sm:rounded-full sm:px-4 sm:py-1.5">تفصيل حسب الطلب</span>
-            <span className="flex items-center justify-center rounded-2xl bg-white/12 px-1.5 py-2 text-center backdrop-blur sm:rounded-full sm:px-4 sm:py-1.5">أسعار جملة الجملة</span>
+          <div className="rise mt-2.5 grid w-full max-w-md grid-cols-4 gap-1 whitespace-nowrap text-[9.5px] sm:gap-1.5 sm:mt-4 sm:text-[12.5px] font-bold leading-tight sm:mt-7 sm:flex sm:max-w-none sm:flex-wrap sm:justify-center sm:gap-2 sm:text-sm" style={{ animationDelay: ".4s" }}>
+            <span className="flex items-center justify-center rounded-full bg-white/12 px-1 py-1.5 text-center backdrop-blur sm:px-1.5 sm:py-2 sm:rounded-full sm:px-4 sm:py-1.5">{store.categories.length} أقسام</span>
+            <span className="flex items-center justify-center rounded-full bg-white/12 px-1 py-1.5 text-center backdrop-blur sm:px-1.5 sm:py-2 sm:rounded-full sm:px-4 sm:py-1.5">{store.products.length} منتج</span>
+            <span className="flex items-center justify-center rounded-full bg-white/12 px-1 py-1.5 text-center backdrop-blur sm:px-1.5 sm:py-2 sm:rounded-full sm:px-4 sm:py-1.5">تفصيل حسب الطلب</span>
+            <span className="flex items-center justify-center rounded-full bg-white/12 px-1 py-1.5 text-center backdrop-blur sm:px-1.5 sm:py-2 sm:rounded-full sm:px-4 sm:py-1.5">أسعار جملة الجملة</span>
           </div>
         </div>
       </section>
@@ -3918,21 +3921,21 @@ function HomeView({ store, whatsapp, catName, toggleFav, go, ...socialProps }: S
           { icon: "pin", label: `${s.address}`, action: () => go({ kind: "contact" }) },
         ];
         return (
-          <section className="mx-auto w-full max-w-6xl px-4 pt-6 sm:px-6 sm:pt-10">
-            <div className="no-scrollbar -mx-4 mb-4 flex gap-2 overflow-x-auto px-4 sm:mb-5" aria-label="آخر نشاط المحل">
+          <section className="mx-auto w-full max-w-6xl px-3 pt-4 sm:px-6 sm:pt-10">
+            <div className="no-scrollbar -mx-3 mb-3 flex gap-1.5 overflow-x-auto px-3 sm:-mx-4 sm:mb-5 sm:gap-2 sm:px-4" aria-label="آخر نشاط المحل">
               {ticker.map((t) => (
                 <button key={t.label} type="button" onClick={t.action}
-                  className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-[var(--gold)]/60 bg-[var(--walnut)] px-4 py-2 text-sm font-bold text-[#FAF3E7] transition active:scale-95">
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-[var(--gold)]/60 bg-[var(--walnut)] px-3 py-1.5 text-[12.5px] sm:min-h-11 sm:gap-2 sm:px-4 sm:py-2 sm:text-sm font-bold text-[#FAF3E7] transition active:scale-95">
                   <span className="text-[#D9B36A]"><Icon name={t.icon} size={15} /></span> {t.label}
                 </button>
               ))}
             </div>
-            <div className="mb-4 flex items-end justify-between gap-3 sm:mb-5">
+            <div className="mb-3 flex items-end justify-between gap-2 sm:mb-5 sm:gap-3">
               <div className="min-w-0">
-                <h2 className="flex items-center gap-2 font-display text-2xl font-bold leading-tight sm:text-4xl">
+                <h2 className="flex items-center gap-1.5 font-display text-[21px] font-bold leading-tight sm:gap-2 sm:text-4xl">
                   <span className="text-[#c0392b]"><Icon name="sparkle" size={24} /></span> الجديد وصل
                 </h2>
-                <p className="mt-0.5 text-[13px] text-[var(--dim)] sm:mt-1 sm:text-sm">
+                <p className="mt-0.5 text-[12px] text-[var(--dim)] sm:mt-1 sm:text-sm">
                   {store.unseenCount > 0
                     ? `عندك ${store.unseenCount} جديد لم تفتحه بعد — تبقى علامة «جديد» على العنصر حتى تفتحه`
                     : "كل منشورات المحل — تتحدث فور نشرها"}
@@ -3943,7 +3946,7 @@ function HomeView({ store, whatsapp, catName, toggleFav, go, ...socialProps }: S
               </button>
             </div>
             {sortedPosts.length ? (
-              <div className="grid grid-cols-2 items-stretch gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+              <div className="grid grid-cols-3 items-stretch gap-2 sm:gap-4 lg:grid-cols-4">
                 {sortedPosts.map((post) => (
                   <PostCard key={post.id} post={post} storeName={s.storeName ?? "العربي للمفروشات"}
                     whatsapp={whatsapp} {...socialProps} />
@@ -3957,12 +3960,12 @@ function HomeView({ store, whatsapp, catName, toggleFav, go, ...socialProps }: S
       })()}
 
       {/* categories */}
-      <section className="mx-auto w-full max-w-6xl px-4 pt-10 sm:px-6 sm:pt-12">
+      <section className="mx-auto w-full max-w-6xl px-3 pt-7 sm:px-6 sm:pt-12">
         <SectionTitle title="أقسام المحل" sub="اختر قسمًا لتصفح منتجاته" />
         {store.categories.length === 0 ? (
           <EmptyState title="لا توجد أقسام بعد" sub="سيضيف المدير الأقسام قريبًا" />
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-3 gap-2 sm:gap-4 lg:grid-cols-4">
             {store.categories.map((cat, i) => (
               <button key={cat.id} type="button" onClick={() => go({ kind: "catalog", categoryId: cat.id })}
                 className="rise group text-center" style={{ animationDelay: `${i * 0.05}s` }}
@@ -3971,7 +3974,7 @@ function HomeView({ store, whatsapp, catName, toggleFav, go, ...socialProps }: S
                   {/* الشارة وسط قمة القوس تمامًا حتى لا يقصّها انحناء القوس
                       عند الحافة — النص كاملًا داخل الصورة دائمًا */}
                   {cat.newCount > 0 ? (
-                    <span className="pointer-events-none absolute inset-x-0 top-4 z-10 flex justify-center">
+                    <span className="pointer-events-none absolute inset-x-0 top-2 z-10 sm:top-4 flex justify-center">
                       <NewBadge count={cat.newCount} />
                     </span>
                   ) : null}
@@ -3985,13 +3988,13 @@ function HomeView({ store, whatsapp, catName, toggleFav, go, ...socialProps }: S
                     </span>
                   )}
                 </span>
-                <span className="mt-2.5 block font-display text-lg font-bold leading-snug sm:text-xl">{cat.name}</span>
-                <span className="block text-[13px] font-semibold text-[var(--dim)]">{cat.productCount} منتج</span>
+                <span className="mt-1.5 block font-display text-[13.5px] font-bold leading-snug sm:mt-2.5 sm:text-xl">{cat.name}</span>
+                <span className="block text-[11px] font-semibold text-[var(--dim)] sm:text-[13px]">{cat.productCount} منتج</span>
               </button>
             ))}
           </div>
         )}
-        <div className="mt-6 text-center">
+        <div className="mt-4 text-center sm:mt-6">
           <button type="button" onClick={() => go({ kind: "catalog", categoryId: null })} className={ghostBtn}>
             عرض كل المنتجات <Icon name="back" size={17} />
           </button>
@@ -3999,9 +4002,9 @@ function HomeView({ store, whatsapp, catName, toggleFav, go, ...socialProps }: S
       </section>
 
       {/* بطاقات دخول: كل قسم في صفحته الخاصة */}
-      <section className="mx-auto w-full max-w-6xl px-4 pb-4 pt-10 sm:px-6 sm:pt-12">
+      <section className="mx-auto w-full max-w-6xl px-3 pb-3 pt-7 sm:px-6 sm:pt-12">
         <SectionTitle title="تصفح المحل" sub="كل قسم في صفحته — اختر وجهتك" />
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-3 gap-2 sm:gap-4 lg:grid-cols-3">
           {([
             ["grid", "المنتجات", `${store.products.length} منتج في ${store.categories.length} أقسام`, () => go({ kind: "catalog", categoryId: null })],
             ["chat", "المنشورات", "الجديد والعروض أولًا بأول", () => go({ kind: "feed" })],
@@ -4014,15 +4017,15 @@ function HomeView({ store, whatsapp, catName, toggleFav, go, ...socialProps }: S
             ["pin", "تواصل معنا والخريطة", "العنوان والاتجاهات وساعات العمل", () => go({ kind: "contact" })],
           ] as [string, string, string, () => void][]).map(([icon, title, sub, action]) => (
             <button key={title} type="button" onClick={action} aria-label={`افتح صفحة ${title}`}
-              className="group rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 text-start shadow-sm transition hover:shadow-lg active:scale-[.98] sm:p-5">
-              <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--walnut)] text-[#D9B36A]">
+              className="group rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2.5 text-start shadow-sm transition hover:shadow-lg active:scale-[.98] sm:rounded-3xl sm:p-5">
+              <span className="mb-2 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--walnut)] sm:mb-3 sm:h-12 sm:w-12 text-[#D9B36A]">
                 <Icon name={icon} size={23} />
               </span>
               <span className="flex items-center justify-between gap-2">
-                <span className="font-display text-lg font-bold leading-snug">{title}</span>
+                <span className="font-display text-[13.5px] font-bold leading-snug sm:text-lg">{title}</span>
                 <span className="shrink-0 text-[var(--accent-strong)] transition group-hover:-translate-x-1"><Icon name="back" size={17} /></span>
               </span>
-              <span className="mt-1 block text-[13.5px] leading-relaxed text-[var(--dim)]">{sub}</span>
+              <span className="mt-0.5 block text-[11px] leading-snug text-[var(--dim)] sm:mt-1 sm:text-[13.5px] sm:leading-relaxed">{sub}</span>
             </button>
           ))}
         </div>
@@ -4319,7 +4322,7 @@ function OffersView({ store, whatsapp, go, ...socialProps }: Shared & SocialProp
             <a className={ghostBtn} href={waLink(whatsapp, waGeneral("ما أحدث العروض والتشكيلات عندكم؟", { ...waStoreOpts(store), emoji: "🎁", title: "استفسار عن العروض" }))} target="_blank" rel="noreferrer">اسأل واتساب</a>
           </div>} />
       ) : (
-        <div className="grid grid-cols-2 items-stretch gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-3 items-stretch gap-2 sm:gap-4 lg:grid-cols-4">
           {store.offers.map((offer) => (
             <OfferCard key={offer.id} offer={offer} whatsapp={whatsapp} socialProps={socialProps}
               storeName={store.settings.storeName ?? "العربي للمفروشات"}
@@ -4570,7 +4573,7 @@ function GalleryView({ store, whatsapp, go }: Shared & { me: Store["me"]; token:
       <SectionTitle title="جولة المحل" sub="صور من داخل محلنا وتشكيلاتنا — اضغط أي صورة لفتحها بملء الشاشة والتفاعل داخلها" />
       {photos.length === 0 ? (
         <div>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
+          <div className="grid grid-cols-3 gap-2 sm:gap-4 md:grid-cols-4">
             {Object.entries(ASSETS).map(([key, src], i, arr) => (
               <button key={key} type="button" aria-label={`فتح صورة بملء الشاشة: ${ASSET_LABELS[key] ?? "من تشكيلات المحل"}`}
                 onClick={() => openPhoto(arr.map(([k, v]) => ({
@@ -4587,7 +4590,7 @@ function GalleryView({ store, whatsapp, go }: Shared & { me: Store["me"]; token:
           <p className="mt-5 text-center text-sm text-[var(--dim)]">صور توضيحية من تشكيلاتنا — زر المحل لمعاينة القطع على الطبيعة</p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-3 gap-2 sm:gap-4 lg:grid-cols-4">
           {photos.map((g, i) => (
             <button key={g.id} type="button" onClick={() => openGallery(i)} aria-label={`فتح صورة بملء الشاشة: ${g.caption || "من المحل"}`}
               className="group relative overflow-hidden rounded-[1.75rem] shadow">
@@ -4793,13 +4796,13 @@ function OfferCard({ offer, whatsapp, socialProps, storeName = "العربي ل�
         <div className="relative">
           <VideoThumb compact src={offer.videoUrl} title={`فيديو العرض: ${offer.title}`}
             onOpen={openOfferReels} className="aspect-[4/3] sm:aspect-square" price={offerPriceText(offer)} />
-          {offer.isNewForMe ? <span className="absolute start-2.5 top-9 z-10"><NewBadge /></span> : null}
+          {offer.isNewForMe ? <span className="absolute start-1.5 top-8 z-10 sm:start-2.5 sm:top-9"><NewBadge /></span> : null}
         </div>
       ) : offer.imageUrl ? (
         <div className="relative">
           <ImageThumb compact src={offer.imageUrl} alt={offer.title} title={`صورة العرض: ${offer.title}`}
             onOpen={openOfferPhoto} className="aspect-[4/3] sm:aspect-square" price={offerPriceText(offer)} />
-          {offer.isNewForMe ? <span className="absolute start-2.5 top-9 z-10"><NewBadge /></span> : null}
+          {offer.isNewForMe ? <span className="absolute start-1.5 top-8 z-10 sm:start-2.5 sm:top-9"><NewBadge /></span> : null}
         </div>
       ) : (
         <div className="pattern-bg flex items-center gap-2 px-3 pt-3">
@@ -4819,7 +4822,7 @@ function OfferCard({ offer, whatsapp, socialProps, storeName = "العربي ل�
               </span>
             ) : null}
           </p>
-          <h3 className="mt-0.5 line-clamp-2 font-display text-[15px] font-bold leading-snug">{offer.title}</h3>
+          <h3 className="mt-0.5 line-clamp-2 font-display text-[12.5px] font-bold leading-snug sm:text-[15px]">{offer.title}</h3>
           {!hasVideo && !hasImage && offerPriceText(offer) ? (
             <p className="mt-1 inline-block max-w-full truncate self-start rounded-full bg-[var(--gold)] px-2.5 py-px text-[12.5px] font-bold text-[#3B2416]">
               {offerPriceText(offer)}
@@ -4944,7 +4947,7 @@ function CatalogView({ store, whatsapp, catName, toggleFav, go, initialCategory,
             {activeCat && activeCat.newCount > 0 ? <NewBadge count={activeCat.newCount} /> : null}
           </h2>
           <p className="mb-4 text-sm text-[var(--dim)]">الجديد الذي لم تفتحه يظهر أولًا بعلامة «جديد» حتى تفتحه</p>
-          <div className="grid grid-cols-2 items-stretch gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-3 items-stretch gap-2 sm:gap-4 lg:grid-cols-4">
             {catPosts.map((post) => (
               <PostCard key={post.id} post={post} storeName={store.settings.storeName ?? "العربي للمفروشات"}
                 whatsapp={whatsapp} {...socialProps} />
@@ -4963,7 +4966,7 @@ function CatalogView({ store, whatsapp, catName, toggleFav, go, initialCategory,
             </div>
           } />
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-3 gap-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
           {filtered.map((p, i) => (
             <ProductCard key={p.id} p={p} categoryName={catName(p.categoryId)} whatsapp={whatsapp} rating={ratingOf(store.ratings, "product", p.id)} storeOpts={waStoreOpts(store)}
               isFav={store.favoriteIds.includes(p.id)}
@@ -5005,7 +5008,7 @@ function FavoritesView({ store, whatsapp, catName, toggleFav, go, notify }: Shar
               price: hasPrice(p) ? priceText(p) : undefined,
             })), { ...waStoreOpts(store), contact: whatsapp })} />
           </div>
-          <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-3 gap-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
             {favs.map((p, i) => (
               <ProductCard key={p.id} p={p} categoryName={catName(p.categoryId)} whatsapp={whatsapp} rating={ratingOf(store.ratings, "product", p.id)} storeOpts={waStoreOpts(store)}
                 isFav
@@ -5124,7 +5127,7 @@ function ProductView({ store, whatsapp, catName, toggleFav, go, back, productId,
             </div>
           ) : null}
           {p.featured ? (
-            <span className="pointer-events-none absolute inset-x-0 top-4 z-10 flex justify-center">
+            <span className="pointer-events-none absolute inset-x-0 top-2 z-10 sm:top-4 flex justify-center">
               <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-[var(--walnut)]/85 px-3.5 py-1.5 text-sm font-bold text-[#D9B36A]">
                 <Icon name="star" size={14} /> منتج مميز
               </span>
@@ -5277,7 +5280,7 @@ function ProductView({ store, whatsapp, catName, toggleFav, go, back, productId,
             key: "similar", icon: "sofa", label: "منتجات مشابهة",
             badge: `${related.length} منتج من نفس القسم`,
             content: (
-              <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
+              <div className="grid grid-cols-3 gap-2 sm:gap-5 lg:grid-cols-4">
                 {related.map((r, i) => (
                   <ProductCard key={r.id} p={r} categoryName={catName(r.categoryId)} whatsapp={whatsapp} rating={ratingOf(store.ratings, "product", r.id)} storeOpts={waStoreOpts(store)}
                     isFav={store.favoriteIds.includes(r.id)}
@@ -5740,10 +5743,6 @@ function CommentTextarea({ value, onChange, placeholder, autoFocus = false }: {
     <textarea {...FIELDS.addComment.body} ref={ref} rows={1} enterKeyHint="enter"
       className="max-h-[132px] min-h-[48px] w-full resize-none overflow-y-auto rounded-3xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base leading-relaxed text-[var(--text)] placeholder:text-[var(--dim)]"
       value={value} onChange={(e) => onChange(e.target.value)}
-      onFocus={(e) => {
-        const el = e.currentTarget;
-        window.setTimeout(() => el.scrollIntoView({ block: "nearest", behavior: "smooth" }), 250);
-      }}
       placeholder={placeholder} autoFocus={autoFocus} />
   );
 }
@@ -5842,7 +5841,7 @@ function TinyCardActions({ socialProps, targetType, targetId, commentCount, onCo
     .filter((r) => r.targetType === targetType && r.targetId === targetId);
   const total = rows.reduce((sum, r) => sum + r.count, 0);
   const mine = rows.find((r) => r.mine);
-  const btn = `inline-flex h-10 min-h-10 min-w-10 shrink-0 items-center justify-center gap-1 rounded-full px-1.5 text-[12.5px] font-bold transition active:scale-90 ${
+  const btn = `inline-flex h-9 min-h-9 min-w-[26px] shrink-0 items-center justify-center gap-0.5 rounded-full px-0.5 text-[11px] sm:h-10 sm:min-h-10 sm:min-w-10 sm:gap-1 sm:px-1.5 sm:text-[12.5px] font-bold transition active:scale-90 ${
     dark ? "text-[#F0E2C8] hover:bg-white/10" : "text-[var(--dim)] hover:bg-[var(--surface2)]"}`;
   async function share() {
     const nav = navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
@@ -5871,7 +5870,7 @@ function TinyCardActions({ socialProps, targetType, targetId, commentCount, onCo
         <Icon name="share" size={17} />
       </button>
       <a href={whatsappHref} target="_blank" rel="noreferrer" aria-label="استفسر عبر واتساب"
-        className="inline-flex h-10 min-h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#128c4b]/90 text-white shadow transition active:scale-90">
+        className="inline-flex h-7 min-h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#128c4b]/90 sm:h-10 sm:min-h-10 sm:w-10 text-white shadow transition active:scale-90">
         <Icon name="whats" size={17} />
       </a>
     </div>
@@ -5985,7 +5984,7 @@ function PostCard({ post, storeName, whatsapp, defaultOpenComments = false, ...p
     <>
       <button type="button" aria-label="خيارات المنشور" aria-expanded={menuOpen}
         onClick={() => setMenuOpen((v) => !v)}
-        className="absolute end-2 top-2 z-20 flex h-10 min-h-10 w-10 items-center justify-center rounded-full bg-[var(--walnut)]/85 text-lg font-bold leading-none text-[#D9B36A] ring-1 ring-[#B98A3E]/50 backdrop-blur transition active:scale-90">
+        className="absolute end-1.5 top-1.5 z-20 flex h-8 min-h-8 w-8 sm:end-2 sm:top-2 sm:h-10 sm:min-h-10 sm:w-10 items-center justify-center rounded-full bg-[var(--walnut)]/85 text-lg font-bold leading-none text-[#D9B36A] ring-1 ring-[#B98A3E]/50 backdrop-blur transition active:scale-90">
         ⋯
       </button>
       {menuOpen ? (
@@ -6013,7 +6012,7 @@ function PostCard({ post, storeName, whatsapp, defaultOpenComments = false, ...p
      والتعليقات النصية يوسّعان المربّع لعمودين حتى لا يضيقا */
   return (
     <article id={`post-${post.id}`} onClickCapture={markSeenOnOpen}
-      className={`relative flex h-full flex-col rounded-[20px] border bg-[var(--surface)] shadow-sm ${editing || (commentsOpen && !hasVideo && !hasImage) ? "col-span-2" : ""} ${menuOpen ? "z-40 overflow-visible" : "overflow-hidden"} ${post.hidden ? "border-dashed border-[var(--danger)] opacity-90" : "border-[var(--border)]"}`}>
+      className={`relative flex h-full flex-col rounded-2xl border sm:rounded-[20px] bg-[var(--surface)] shadow-sm ${editing || (commentsOpen && !hasVideo && !hasImage) ? "col-span-2" : ""} ${menuOpen ? "z-40 overflow-visible" : "overflow-hidden"} ${post.hidden ? "border-dashed border-[var(--danger)] opacity-90" : "border-[var(--border)]"}`}>
       {editing ? (
         <div className="flex items-center gap-2 px-3.5 pb-2 pt-3">
           <Avatar name={post.author.name} url={post.author.avatarUrl} size={30} />
@@ -6026,7 +6025,7 @@ function PostCard({ post, storeName, whatsapp, defaultOpenComments = false, ...p
         <div className="relative">
           <VideoThumb compact src={post.videoUrl} title={post.text.slice(0, 80) || "فيديو منشور المحل"}
             onOpen={openPostReels} className="aspect-[4/3] sm:aspect-square" price={priceLabel} />
-          {post.isNewForMe ? <span className="absolute start-2.5 top-9 z-10"><NewBadge /></span> : null}
+          {post.isNewForMe ? <span className="absolute start-1.5 top-8 z-10 sm:start-2.5 sm:top-9"><NewBadge /></span> : null}
           {adminMenu}
         </div>
       ) : hasImage && img ? (
@@ -6034,18 +6033,18 @@ function PostCard({ post, storeName, whatsapp, defaultOpenComments = false, ...p
           <ImageThumb compact src={img} alt={post.text.slice(0, 80) || "صورة منشور المحل"}
             title={post.text.slice(0, 80) || "منشور المحل"}
             onOpen={openPostPhoto} className="aspect-[4/3] sm:aspect-square" price={priceLabel} />
-          {post.isNewForMe ? <span className="absolute start-2.5 top-9 z-10"><NewBadge /></span> : null}
+          {post.isNewForMe ? <span className="absolute start-1.5 top-8 z-10 sm:start-2.5 sm:top-9"><NewBadge /></span> : null}
           {adminMenu}
         </div>
       ) : (
-        <div className="pattern-bg relative flex-1 bg-[var(--surface2)]/60 px-3 pb-1 pt-3">
+        <div className="pattern-bg relative flex-1 bg-[var(--surface2)]/60 px-2 pb-1 pt-2 sm:px-3 sm:pt-3">
           <p className="mb-1.5 flex flex-wrap items-center gap-1.5 pe-11">
             <span className="inline-flex items-center gap-1 rounded-full bg-[var(--walnut)] px-2 py-0.5 text-[10.5px] font-bold text-[#D9B36A]">
               <Icon name="crown" size={11} /> صفحة المحل
             </span>
             {post.isNewForMe ? <NewBadge /> : null}
           </p>
-          <p className="line-clamp-5 whitespace-pre-wrap break-words text-[14px] font-semibold leading-relaxed">{post.text}</p>
+          <p className="line-clamp-5 whitespace-pre-wrap break-words text-[12px] sm:text-[14px] font-semibold leading-relaxed">{post.text}</p>
           {priceLabel ? (
             <span className="mt-2 inline-block max-w-full truncate rounded-full bg-[var(--walnut)] px-2.5 py-0.5 text-[12.5px] font-bold text-[#D9B36A]">
               {priceLabel}
@@ -6142,13 +6141,13 @@ function PostCard({ post, storeName, whatsapp, defaultOpenComments = false, ...p
       ) : null}
 
       {!editing ? (
-        <div className="flex flex-1 flex-col px-2.5 pb-1.5 pt-2">
+        <div className="flex flex-1 flex-col px-2 pb-1 pt-1.5 sm:px-2.5 sm:pb-1.5 sm:pt-2">
           {hasVideo || hasImage ? (
-            <p className="line-clamp-1 break-words text-[13px] font-semibold leading-snug sm:line-clamp-2">
+            <p className="line-clamp-2 break-words text-[11.5px] font-semibold leading-snug sm:text-[13px]">
               {post.text || (hasVideo ? "فيديو من المحل" : "صورة من المحل")}
             </p>
           ) : null}
-          <p className="mt-0.5 truncate text-[11px] font-semibold text-[var(--dim)]">
+          <p className="mt-0.5 truncate text-[10px] font-semibold text-[var(--dim)] sm:text-[11px]">
             {timeAgo(post.createdAt)}{categoryName ? ` · ${categoryName}` : ""}
             {post.pinned ? " · 📌 مثبت" : ""}
             {ratingSummary && ratingSummary.count > 0 ? ` · ★ ${ratingSummary.avg} (${ratingSummary.count})` : ""}
@@ -6354,7 +6353,7 @@ function FeedView({ store, whatsapp, ...props }: Shared & SocialProps) {
           ? "انشر أول منشور من الصندوق أعلاه: صورة الجديد مع كلمات ترحيبية"
           : "تابع المحل وسيصلك كل جديد هنا قريبًا"} />
       ) : (
-        <div className="grid grid-cols-2 items-stretch gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-3 items-stretch gap-2 sm:gap-4 lg:grid-cols-4">
           {posts.map((post) => (
             <PostCard key={post.id} post={post} storeName={store.settings.storeName ?? "العربي للمفروشات"}
               whatsapp={whatsapp} {...props} />
@@ -7705,7 +7704,7 @@ function AdminView({ store, token, notify, go, social, me, openAuth, tab, onTabC
           {(social?.posts ?? []).length === 0 ? (
             <EmptyState title="لا منشورات بعد" sub="انشر أول منشور من الصندوق أعلاه" />
           ) : (
-            <div className="grid grid-cols-2 items-stretch gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+            <div className="grid grid-cols-3 items-stretch gap-2 sm:gap-4 lg:grid-cols-4">
               {(social?.posts ?? []).map((post) => (
                 <PostCard key={post.id} post={post} storeName={store.settings.storeName ?? "العربي للمفروشات"}
                   whatsapp={store.settings.whatsapp ?? ""} social={social} me={me} token={token} notify={notify} openAuth={openAuth}
@@ -9175,7 +9174,7 @@ function AdminGallery({ admin, token, done, err }: { admin: AdminData } & AdminH
       {admin.gallery.length === 0 ? (
         <EmptyState title="لا صور في الجولة بعد" sub="ارفع أول صور من محلك وستظهر للزوار فورًا" />
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
+        <div className="grid grid-cols-3 gap-2 sm:gap-4 md:grid-cols-4">
           {admin.gallery.map((g) => (
             <div key={g.id} className="overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)]">
               {g.imageUrl ? <img src={g.imageUrl} alt={g.caption || "صورة من جولة المحل"} className="aspect-[4/3] w-full object-cover" loading="lazy" decoding="async" /> : null}
