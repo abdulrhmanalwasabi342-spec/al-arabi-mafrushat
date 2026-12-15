@@ -13,8 +13,24 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+/* الخريطة (Leaflet) تُحمّل كجزء منفصل عند فتح صفحة الخريطة فقط،
+   فلا تُثقل بداية الموقع ولا التنقل بين الصفحات */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let L: any = null;
+let leafletPromise: Promise<void> | null = null;
+function loadLeaflet(): Promise<void> {
+  if (L) return Promise.resolve();
+  if (!leafletPromise) {
+    leafletPromise = (async () => {
+      const [mod] = await Promise.all([
+        import("leaflet"),
+        import("leaflet/dist/leaflet.css"),
+      ]);
+      L = (mod as { default?: unknown }).default ?? mod;
+    })();
+  }
+  return leafletPromise;
+}
 import logoImg from "./assets/logo.jpg";
 import majlis1 from "./assets/majlis1.jpg";
 import majlis2 from "./assets/majlis2.jpg";
@@ -82,6 +98,107 @@ const HEART_RED = "#e11d48";
 type Store = ApiResponse<typeof api, "getStorefront">;
 type Product = Store["products"][number];
 type AdminData = ApiResponse<typeof api, "adminOverview">;
+
+/* ===== سرعة التفاعل: تحديث فوري في الواجهة عند اللمس =====
+   الإعجاب/التعليق/التقييم يظهر فورًا من ذاكرة الاستعلامات، والخادم
+   يؤكد في الخلفية بردٍّ صغير — بلا إعادة جلب المنشورات/المتجر/الإدارة
+   بعد كل ضغطة (كانت مئات الكيلوبايتات على شبكة بطيئة). عند الخطأ
+   يتراجع التحديث ويظهر تنبيه. */
+type ReactionRow = { targetType: string; targetId: number; kind: string; count: number; mine: boolean };
+type SocialCache = {
+  reactions: ReactionRow[];
+  comments: { id: number; targetType: string; targetId: number; parentId: number | null; body: string; hidden: boolean; createdAt: string; author: { id: number; name: string; role: string; avatarUrl: string | null } }[];
+  posts: { id: number; isNewForMe: boolean }[];
+  ratings: { targetType: string; targetId: number; avg: number; count: number; mine: number; myReview: string }[];
+};
+type QcLike = ReturnType<typeof useQueryClient>;
+
+function patchSocial(qc: QcLike, fn: (old: SocialCache) => SocialCache) {
+  for (const [key, data] of qc.getQueriesData<SocialCache>({ queryKey: ["social"] })) {
+    if (data) qc.setQueryData(key, fn(data));
+  }
+}
+function patchStore(qc: QcLike, fn: (old: Store) => Store) {
+  for (const [key, data] of qc.getQueriesData<Store>({ queryKey: ["storefront"] })) {
+    if (data) qc.setQueryData(key, fn(data));
+  }
+}
+
+/* تبديل تفاعلي متفائل: يعيد دالة التراجع عند فشل الخادم */
+function optimisticReact(qc: QcLike, targetType: string, targetId: number, kind: string): () => void {
+  let snapshot: ReactionRow[] | null = null;
+  patchSocial(qc, (old) => {
+    snapshot = old.reactions;
+    const rows = old.reactions.map((r) => ({ ...r }));
+    const mine = rows.find((r) => r.targetType === targetType && r.targetId === targetId && r.mine);
+    if (mine && mine.kind === kind) {
+      mine.count -= 1; mine.mine = false;
+    } else {
+      if (mine) { mine.count -= 1; mine.mine = false; }
+      const row = rows.find((r) => r.targetType === targetType && r.targetId === targetId && r.kind === kind);
+      if (row) { row.count += 1; row.mine = true; }
+      else rows.push({ targetType, targetId, kind, count: 1, mine: true });
+    }
+    return { ...old, reactions: rows.filter((r) => r.count > 0 || r.mine) };
+  });
+  return () => { if (snapshot) { const snap = snapshot; patchSocial(qc, (old) => ({ ...old, reactions: snap })); } };
+}
+
+const reactInFlight = new Set<string>();
+async function doReact(
+  qc: QcLike, token: string | null, notify: (m: string) => void,
+  targetType: "post" | "product" | "comment" | "offer", targetId: number, kind: string,
+) {
+  if (!token || !targetId) return;
+  const guard = `${targetType}:${targetId}`;
+  if (reactInFlight.has(guard)) return; // ضغطة مزدوجة سريعة لا تُرسل مرتين
+  reactInFlight.add(guard);
+  const rollback = optimisticReact(qc, targetType, targetId, kind);
+  try {
+    const res = await api.react({ token, targetType, targetId, kind: kind as "like" });
+    // تأكيد الخادم: استبدل صفوف هذا الهدف فقط بالحقيقة
+    patchSocial(qc, (old) => ({
+      ...old,
+      reactions: [
+        ...old.reactions.filter((r) => !(r.targetType === targetType && r.targetId === targetId)),
+        ...res.reactions,
+      ],
+    }));
+  } catch (e) {
+    rollback();
+    notify(e instanceof Error ? e.message : "تعذر التفاعل");
+  } finally {
+    reactInFlight.delete(guard);
+  }
+}
+
+/* تعليق متفائل: يظهر فورًا، ثم يُستبدل بنسخة الخادم أو يُحذف عند الخطأ */
+function optimisticComment(qc: QcLike, comment: SocialCache["comments"][number]) {
+  patchSocial(qc, (old) => ({ ...old, comments: [...old.comments, comment] }));
+}
+function settleComment(qc: QcLike, tempId: number, real: SocialCache["comments"][number] | null) {
+  patchSocial(qc, (old) => ({
+    ...old,
+    comments: real
+      ? old.comments.map((c) => (c.id === tempId ? real : c))
+      : old.comments.filter((c) => c.id !== tempId),
+  }));
+}
+
+/* فتح عنصر يزيل «جديد» محليًا فورًا بلا إعادة جلب أي شيء */
+function patchSeenLocal(qc: QcLike, itemType: string, itemId: number) {
+  patchSocial(qc, (old) => ({
+    ...old,
+    posts: old.posts.map((po) => (itemType === "post" && po.id === itemId ? { ...po, isNewForMe: false } : po)),
+  }));
+  patchStore(qc, (old) => ({
+    ...old,
+    unseenCount: Math.max(0, old.unseenCount - 1),
+    products: old.products.map((pr) => (itemType === "product" && pr.id === itemId ? { ...pr, isNewForMe: false } : pr)),
+    offers: old.offers.map((o) => (itemType === "offer" && o.id === itemId ? { ...o, isNewForMe: false } : o)),
+  }));
+}
+
 
 type View =
   | { kind: "home" }
@@ -973,10 +1090,8 @@ function useMarkSeenOnOpen(
   return () => {
     if (!isNewForMe || !token || doneRef.current) return;
     doneRef.current = true;
-    void api.markSeen({ token, itemType, itemId }).then(() => {
-      void qc.invalidateQueries({ queryKey: ["storefront"] });
-      void qc.invalidateQueries({ queryKey: ["social"] });
-    }).catch(() => { doneRef.current = false; });
+    patchSeenLocal(qc, itemType, itemId);
+    void api.markSeen({ token, itemType, itemId }).catch(() => { doneRef.current = false; });
   };
 }
 function NewBadge({ count }: { count?: number }) {
@@ -1014,7 +1129,7 @@ function StarRating({ summary, targetType, targetId, me, token, notify, openAuth
   me: Store["me"]; token: string | null; notify: (m: string) => void; openAuth: () => void;
   reviews?: { id: number; stars: number; review: string; createdAt: string; author: { name: string; avatarUrl: string | null } }[];
 }) {
-  const refresh = useSocialRefresh();
+  const qc = useQueryClient();
   const [hover, setHover] = useState(0);
   const [pop, setPop] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -1023,13 +1138,19 @@ function StarRating({ summary, targetType, targetId, me, token, notify, openAuth
   const mine = summary?.mine || justRated;
   async function rate(stars: number) {
     if (!me || !token) { openAuth(); notify("سجّل الدخول لتقييم هذا بالنجوم ⭐"); return; }
-    setBusy(true); setPop(stars);
+    setBusy(true); setPop(stars); setJustRated(stars);
+    patchSocial(qc, (old) => {
+      const rows = old.ratings.map((r) => ({ ...r }));
+      const row = rows.find((r) => r.targetType === targetType && r.targetId === targetId);
+      if (row) { row.avg = Math.round(((row.avg * row.count + stars) / (row.count + 1)) * 10) / 10; row.count += 1; row.mine = stars; }
+      else rows.push({ targetType, targetId, avg: stars, count: 1, mine: stars, myReview: "" });
+      return { ...old, ratings: rows };
+    });
     try {
       await api.rate({ token, targetType, targetId, stars, review: summary?.myReview ?? "" });
-      setJustRated(stars);
-      refresh();
       notify(`شكرًا! قيّمت بـ ${stars} ${stars === 1 ? "نجمة" : "نجوم"} ⭐`);
     } catch (e) {
+      setJustRated(0);
       notify(e instanceof Error ? e.message : "تعذر حفظ التقييم");
     } finally { setBusy(false); }
   }
@@ -1123,7 +1244,7 @@ function parseMapInput(text: string): { lat: number; lng: number } | null {
 // Esri street tiles (Arabic labels, warm tones) — tile.openstreetmap.org
 // blocks this app with 403, and CARTO basemaps now require an API key
 // (verified: they return an "API KEY REQUIRED" placeholder tile).
-function addStoreTiles(map: L.Map) {
+function addStoreTiles(map: any) {
   const tiles = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
     maxZoom: 19,
     attribution: "&copy; Esri &copy; OpenStreetMap",
@@ -1605,14 +1726,7 @@ function PhotoViewer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
       linkLabel: item.targetType ? ITEM_LINK_LABELS[item.targetType] : undefined,
     }));
 
-  const reactMut = useMutation({
-    mutationFn: (kind: ReactionKind) => api.react({
-      token: socialProps.token ?? "",
-      targetType: socialTarget?.type ?? "post", targetId: socialTarget?.id ?? 0, kind,
-    }),
-    onSuccess: () => refresh(),
-    onError: (e) => socialProps.notify(e instanceof Error ? e.message : "تعذر التفاعل"),
-  });
+  
 
   function reset() { setScale(1); setTx(0); setTy(0); }
   function goTo(i: number) {
@@ -1626,7 +1740,7 @@ function PhotoViewer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
     if (!socialTarget) return;
     if (!socialProps.me) { socialProps.openAuth(); return; }
     setPickerOpen(false);
-    reactMut.mutate(kind);
+    void doReact(qc, socialProps.token, socialProps.notify, socialTarget.type, socialTarget.id, kind);
   }
   async function share() {
     const nav = navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
@@ -1655,11 +1769,8 @@ function PhotoViewer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
     const key = `${socialTarget.type}-${socialTarget.id}`;
     if (seenDone.current.has(key)) return;
     seenDone.current.add(key);
+    patchSeenLocal(qc, socialTarget.type, socialTarget.id);
     void api.markSeen({ token: socialProps.token, itemType: socialTarget.type, itemId: socialTarget.id })
-      .then(() => {
-        void qc.invalidateQueries({ queryKey: ["storefront"] });
-        void qc.invalidateQueries({ queryKey: ["social"] });
-      })
       .catch(() => { seenDone.current.delete(key); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index]);
@@ -2137,14 +2248,7 @@ function ReelsPlayer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
     : 0;
   const isFav = item.productId != null && favoriteIds.includes(item.productId);
 
-  const reactMut = useMutation({
-    mutationFn: (kind: ReactionKind) => api.react({
-      token: socialProps.token ?? "",
-      targetType: item.targetType ?? "post", targetId: item.targetId ?? 0, kind,
-    }),
-    onSuccess: () => refresh(),
-    onError: (e) => socialProps.notify(e instanceof Error ? e.message : "تعذر التفاعل"),
-  });
+  const qc = useQueryClient();
 
   function showFlash(kind: "play" | "pause" | "heart") {
     setFlash(kind);
@@ -2166,7 +2270,7 @@ function ReelsPlayer({ state, onClose, sheetOpen, onSheetChange, onIndexChange, 
     if (!item.targetType || item.targetId == null) return;
     if (!socialProps.me) { socialProps.openAuth(); return; }
     setPickerOpen(false);
-    reactMut.mutate(kind);
+    void doReact(qc, socialProps.token, socialProps.notify, item.targetType, item.targetId, kind);
   }
   function onVideoTap() {
     if (tapTimer.current) {
@@ -2644,7 +2748,7 @@ function ProductCard({ p, categoryName, isFav, onOpen, onFav, whatsapp, rating, 
           className="relative block w-full overflow-hidden">
           {img ? (
             <>
-              <img src={img} alt={p.name} className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-105" loading="lazy" />
+              <img src={img} alt={p.name} className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-105" loading="lazy" decoding="async" />
             </>
           ) : (
             <div className="pattern-bg flex aspect-[4/3] w-full items-center justify-center text-[var(--gold)]">
@@ -3345,13 +3449,20 @@ export function App() {
     notify("تم تسجيل الخروج، نراك قريبًا");
   }
 
-  const favMut = useMutation({
-    mutationFn: (productId: number) => api.toggleFavorite({ token: token ?? "", productId }),
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ["storefront"] }); },
-    onError: (e) => notify(e instanceof Error ? e.message : "تعذر تحديث المفضلة"),
-  });
   function toggleFav(productId: number) {
-    favMut.mutate(productId);
+    if (!token) return;
+    const wasFav = store?.favoriteIds.includes(productId) ?? false;
+    patchStore(queryClient, (old) => ({
+      ...old,
+      favoriteIds: wasFav ? old.favoriteIds.filter((id) => id !== productId) : [...old.favoriteIds, productId],
+    }));
+    void api.toggleFavorite({ token, productId }).catch((e) => {
+      patchStore(queryClient, (old) => ({
+        ...old,
+        favoriteIds: wasFav ? [...old.favoriteIds, productId] : old.favoriteIds.filter((id) => id !== productId),
+      }));
+      notify(e instanceof Error ? e.message : "تعذر تحديث المفضلة");
+    });
   }
 
   if (!token) {
@@ -3428,6 +3539,18 @@ export function App() {
   ];
   const moreActive = moreLinks.some((l) => l.active);
 
+  /* تجهيز مسبق عند لمس زر التنقل: البيانات من الذاكرة أصلًا، ونحدّثها
+     في الخلفية إن قدمت، ونحمّل الخريطة قبل فتح صفحة التواصل */
+  function prefetchFor(key: string) {
+    if (!token) return;
+    void queryClient.prefetchQuery({ queryKey: ["social", token], queryFn: () => api.getSocial({ token }) });
+    void queryClient.prefetchQuery({ queryKey: ["storefront", token], queryFn: () => api.getStorefront({ token }) });
+    if (key === "admin" && isAdmin) {
+      void queryClient.prefetchQuery({ queryKey: ["admin", token], queryFn: () => api.adminOverview({ token }) });
+    }
+    if (key === "contact") void loadLeaflet();
+  }
+
   return (
     <PhotoCtx.Provider value={openPhoto}>
     <ReelsCtx.Provider value={openReels}>
@@ -3446,7 +3569,7 @@ export function App() {
 
           <nav className="mx-auto hidden items-center gap-1 lg:flex" aria-label="التنقل الرئيسي">
             {mainLinks.map((item) => (
-              <button key={item.key} type="button" onClick={item.action} aria-current={item.active ? "page" : undefined}
+              <button key={item.key} type="button" onClick={item.action} onPointerDown={() => prefetchFor(item.key)} onMouseEnter={() => prefetchFor(item.key)} aria-current={item.active ? "page" : undefined}
                 aria-label={item.badge ? `${item.label} — ${item.badge} جديد لم تفتحه بعد` : item.label}
                 className={`relative min-h-11 rounded-xl px-3.5 py-2 font-bold transition ${item.active
                   ? "bg-gradient-to-b from-[#D9B36A] to-[#B98A3E] text-[#3B2416] shadow-md"
@@ -3658,7 +3781,7 @@ export function App() {
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-[#B98A3E]/35 bg-[#2A190E]/95 pb-safe shadow-[0_-10px_35px_-15px_rgba(0,0,0,.8)] backdrop-blur-xl md:hidden" aria-label="التنقل">
         <div className="grid grid-cols-5 px-1 pb-1 pt-0.5">
           {bottomNav.map((item) => (
-            <button key={item.key} type="button" onClick={item.action}
+            <button key={item.key} type="button" onClick={item.action} onPointerDown={() => prefetchFor(item.key)}
               aria-label={item.key === "home" && item.badge ? `${item.label} — ${item.badge} جديد لم تفتحه بعد` : item.label}
               aria-current={item.active ? "page" : undefined}
               className="relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 py-1 transition active:scale-95">
@@ -3854,7 +3977,7 @@ function HomeView({ store, whatsapp, catName, toggleFav, go, ...socialProps }: S
                   ) : null}
                   {categoryImage(cat) ? (
                     <img src={categoryImage(cat) ?? ""} alt={cat.name}
-                      className="aspect-[3/4] w-full object-cover transition duration-500 group-hover:scale-108" loading="lazy" />
+                      className="aspect-[3/4] w-full object-cover transition duration-500 group-hover:scale-108" loading="lazy" decoding="async" />
                   ) : (
                     <span className="flex aspect-[3/4] w-full flex-col items-center justify-center gap-2 bg-[var(--surface2)] text-[var(--gold)]">
                       <Icon name="sofa" size={40} />
@@ -3915,9 +4038,9 @@ function StoreMap({ store, whatsapp }: { store: Store; whatsapp: string }) {
   const storeLat = Number(s.mapLat) || 15.347926;
   const storeLng = Number(s.mapLng) || 44.181286;
   const mapRef = useRef<HTMLDivElement>(null);
-  const leafletRef = useRef<L.Map | null>(null);
-  const userMarkerRef = useRef<L.CircleMarker | null>(null);
-  const routeRef = useRef<L.Polyline | null>(null);
+  const leafletRef = useRef<any>(null);
+  const userMarkerRef = useRef<any>(null);
+  const routeRef = useRef<any>(null);
   const watchRef = useRef<number | null>(null);
   const [locating, setLocating] = useState(false);
   const [note, setNote] = useState("");
@@ -3927,7 +4050,11 @@ function StoreMap({ store, whatsapp }: { store: Store; whatsapp: string }) {
 
   useEffect(() => {
     if (!mapRef.current || leafletRef.current) return;
-    const map = L.map(mapRef.current, { scrollWheelZoom: true, attributionControl: true });
+    let cancelled = false;
+    let map: any = null;
+    void loadLeaflet().then(() => {
+    if (cancelled || !mapRef.current || leafletRef.current) return;
+    map = L.map(mapRef.current, { scrollWheelZoom: true, attributionControl: true });
     map.attributionControl.setPrefix(false);
     map.setView([storeLat, storeLng], pinExact ? 17 : 15);
     leafletRef.current = map;
@@ -3953,7 +4080,8 @@ function StoreMap({ store, whatsapp }: { store: Store; whatsapp: string }) {
           style="display:inline-block;margin-top:8px;background:#1f7a55;color:#fff;font-weight:bold;padding:7px 16px;border-radius:999px;text-decoration:none;font-size:13px">راسلنا واتساب</a>
       </div>`)
       .openPopup();
-    return () => { map.remove(); leafletRef.current = null; };
+    });
+    return () => { cancelled = true; if (map) map.remove(); leafletRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -4075,7 +4203,7 @@ function AboutView({ store, whatsapp, go }: Shared) {
         <h1 className="mt-3 font-display text-4xl font-bold">{s.storeName}</h1>
         <p className="mt-1 font-display text-xl text-[var(--accent-strong)]">{s.slogan}</p>
       </div>
-      <img src={majlis1} alt="مجلس عربي فاخر من تشكيلات المحل" className="mt-7 aspect-[16/9] w-full rounded-[2rem] object-cover shadow-lg" loading="lazy" />
+      <img src={majlis1} alt="مجلس عربي فاخر من تشكيلات المحل" className="mt-7 aspect-[16/9] w-full rounded-[2rem] object-cover shadow-lg" loading="lazy" decoding="async" />
       <div className="mt-7">
         <IconAccordion items={[
           {
@@ -4451,7 +4579,7 @@ function GalleryView({ store, whatsapp, go }: Shared & { me: Store["me"]; token:
                   title: ASSET_LABELS[k] ?? "من تشكيلات المحل", storeName,
                 })), i)}
                 className="arch relative block overflow-hidden shadow">
-                <img src={src} alt={ASSET_LABELS[key] ?? "من تشكيلات المحل"} loading="lazy"
+                <img src={src} alt={ASSET_LABELS[key] ?? "من تشكيلات المحل"} loading="lazy" decoding="async"
                   className="aspect-[3/4] w-full object-cover" />
               </button>
             ))}
@@ -4463,7 +4591,7 @@ function GalleryView({ store, whatsapp, go }: Shared & { me: Store["me"]; token:
           {photos.map((g, i) => (
             <button key={g.id} type="button" onClick={() => openGallery(i)} aria-label={`فتح صورة بملء الشاشة: ${g.caption || "من المحل"}`}
               className="group relative overflow-hidden rounded-[1.75rem] shadow">
-              <img src={g.imageUrl ?? ""} alt={g.caption || "صورة من جولة المحل"} loading="lazy"
+              <img src={g.imageUrl ?? ""} alt={g.caption || "صورة من جولة المحل"} loading="lazy" decoding="async"
                 className="aspect-square w-full object-cover transition duration-500 group-hover:scale-105" />
               <span className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/75 to-transparent px-4 pb-3 pt-8 text-start font-bold text-white">
                 {g.caption}
@@ -5423,7 +5551,7 @@ function Avatar({ name, url, size = 44 }: { name: string; url: string | null; si
 
 function ReactionBar({ social, me, token, notify, openAuth, targetType, targetId, compact = false }:
   SocialProps & { targetType: "post" | "product" | "comment" | "offer"; targetId: number; compact?: boolean }) {
-  const refresh = useSocialRefresh();
+  const qc = useQueryClient();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [popKind, setPopKind] = useState<ReactionKind | null>(null);
   const rows = (social?.reactions ?? []).filter((r) => r.targetType === targetType && r.targetId === targetId);
@@ -5431,17 +5559,11 @@ function ReactionBar({ social, me, token, notify, openAuth, targetType, targetId
   const mine = rows.find((r) => r.mine);
   const mineInfo = REACTIONS.find((r) => r.kind === mine?.kind);
 
-  const reactMut = useMutation({
-    mutationFn: (kind: ReactionKind) => api.react({ token: token ?? "", targetType, targetId, kind }),
-    onSuccess: () => refresh(),
-    onError: (e) => notify(e instanceof Error ? e.message : "تعذر التفاعل"),
-  });
-
   function pick(kind: ReactionKind) {
     if (!me) { openAuth(); notify("سجّل الدخول للتفاعل مع المنشورات والمنتجات"); return; }
     setPopKind(kind);
     setPickerOpen(false);
-    reactMut.mutate(kind);
+    void doReact(qc, token, notify, targetType, targetId, kind);
   }
 
   return (
@@ -5492,14 +5614,32 @@ function CommentItem({ comment, replies, depth, ...props }:
   const isAdmin = props.me?.role === "admin";
   const isMine = props.me?.id === comment.author.id;
 
-  const replyMut = useMutation({
-    mutationFn: () => api.addComment({
-      token: props.token ?? "", targetType: comment.targetType, targetId: comment.targetId,
-      parentId: comment.id, body: replyText,
-    }),
-    onSuccess: () => { setReplyText(""); setReplyOpen(false); refresh(); props.notify("تم نشر ردك"); },
-    onError: (e) => props.notify(e instanceof Error ? e.message : "تعذر نشر الرد"),
-  });
+  const qc = useQueryClient();
+  const [replyBusy, setReplyBusy] = useState(false);
+  async function submitReply() {
+    if (replyBusy || !props.token || !props.me) return;
+    const body = replyText.trim();
+    const tempId = -Date.now();
+    setReplyBusy(true);
+    optimisticComment(qc, {
+      id: tempId, targetType: comment.targetType, targetId: comment.targetId,
+      parentId: comment.id, body, hidden: false, createdAt: new Date().toISOString(),
+      author: { id: props.me.id, name: props.me.name, role: props.me.role, avatarUrl: props.me.avatarUrl },
+    });
+    setReplyText(""); setReplyOpen(false);
+    try {
+      const res = await api.addComment({
+        token: props.token, targetType: comment.targetType, targetId: comment.targetId,
+        parentId: comment.id, body,
+      });
+      settleComment(qc, tempId, res.comment);
+      props.notify("تم نشر ردك");
+    } catch (e) {
+      settleComment(qc, tempId, null);
+      setReplyText(body); setReplyOpen(true);
+      props.notify(e instanceof Error ? e.message : "تعذر نشر الرد");
+    } finally { setReplyBusy(false); }
+  }
   const deleteMut = useMutation({
     mutationFn: () => api.deleteComment({ token: props.token ?? "", id: comment.id }),
     onSuccess: () => { refresh(); props.notify("تم حذف التعليق"); },
@@ -5562,14 +5702,14 @@ function CommentItem({ comment, replies, depth, ...props }:
               e.preventDefault();
               if (!replyText.trim()) { setReplyError("اكتب ردك أولًا"); return; }
               setReplyError("");
-              replyMut.mutate();
+              void submitReply();
             }}>
               <label className="min-w-0 flex-1">
                 <span className="sr-only">اكتب ردك على {comment.author.name}</span>
                 <CommentTextarea value={replyText} onChange={setReplyText}
                   placeholder={`رد على ${comment.author.name}…`} autoFocus />
               </label>
-              <button type="submit" disabled={replyMut.isPending} className="btn-gold px-5">
+              <button type="submit" disabled={replyBusy} className="btn-gold px-5">
                 نشر
               </button>
               {replyError ? <p role="alert" className="w-full text-sm font-semibold text-[var(--danger)]">{replyError}</p> : null}
@@ -5612,22 +5752,37 @@ function CommentTextarea({ value, onChange, placeholder, autoFocus = false }: {
    وداخل صفحات المنتج والمنشور */
 function CommentComposer({ targetType, targetId, ...props }:
   SocialProps & { targetType: "post" | "product" | "offer"; targetId: number }) {
-  const refresh = useSocialRefresh();
+  const qc = useQueryClient();
   const [text, setText] = useState("");
   const [textError, setTextError] = useState("");
-  const addMut = useMutation({
-    mutationFn: () => api.addComment({
-      token: props.token ?? "", targetType, targetId, parentId: null, body: text,
-    }),
-    onSuccess: () => { setText(""); refresh(); props.notify("تم نشر تعليقك"); },
-    onError: (e) => props.notify(e instanceof Error ? e.message : "تعذر نشر التعليق"),
-  });
+  const [addBusy, setAddBusy] = useState(false);
+  async function submitComment() {
+    if (addBusy || !props.token || !props.me) return;
+    const body = text.trim();
+    const tempId = -Date.now();
+    setAddBusy(true);
+    optimisticComment(qc, {
+      id: tempId, targetType, targetId, parentId: null, body, hidden: false,
+      createdAt: new Date().toISOString(),
+      author: { id: props.me.id, name: props.me.name, role: props.me.role, avatarUrl: props.me.avatarUrl },
+    });
+    setText("");
+    try {
+      const res = await api.addComment({ token: props.token, targetType, targetId, parentId: null, body });
+      settleComment(qc, tempId, res.comment);
+      props.notify("تم نشر تعليقك");
+    } catch (e) {
+      settleComment(qc, tempId, null);
+      setText(body);
+      props.notify(e instanceof Error ? e.message : "تعذر نشر التعليق");
+    } finally { setAddBusy(false); }
+  }
   return (
     <form className="flex items-end gap-2" onSubmit={(e) => {
       e.preventDefault();
       if (!text.trim()) { setTextError("اكتب تعليقك أولًا"); return; }
       setTextError("");
-      addMut.mutate();
+      void submitComment();
     }}>
       <Avatar name={props.me?.name ?? ""} url={props.me?.avatarUrl ?? null} size={38} />
       <label className="min-w-0 flex-1">
@@ -5635,7 +5790,7 @@ function CommentComposer({ targetType, targetId, ...props }:
         <CommentTextarea value={text} onChange={setText} placeholder="اكتب تعليقك…" />
         {textError ? <span role="alert" className="mt-1 block text-sm font-semibold text-[var(--danger)]">{textError}</span> : null}
       </label>
-      <button type="submit" disabled={addMut.isPending}
+      <button type="submit" disabled={addBusy}
         className="btn-gold shrink-0 px-5" aria-label="نشر التعليق">
         نشر
       </button>
@@ -5682,19 +5837,11 @@ function TinyCardActions({ socialProps, targetType, targetId, commentCount, onCo
   commentCount: number; onComments: () => void;
   shareText: string; whatsappHref: string; dark?: boolean;
 }) {
-  const refresh = useSocialRefresh();
+  const qc = useQueryClient();
   const rows = (socialProps.social?.reactions ?? [])
     .filter((r) => r.targetType === targetType && r.targetId === targetId);
   const total = rows.reduce((sum, r) => sum + r.count, 0);
   const mine = rows.find((r) => r.mine);
-  const reactMut = useMutation({
-    mutationFn: () => api.react({
-      token: socialProps.token ?? "", targetType, targetId,
-      kind: (mine?.kind ?? "love") as ReactionKind,
-    }),
-    onSuccess: () => refresh(),
-    onError: (e) => socialProps.notify(e instanceof Error ? e.message : "تعذر التفاعل"),
-  });
   const btn = `inline-flex h-10 min-h-10 min-w-10 shrink-0 items-center justify-center gap-1 rounded-full px-1.5 text-[12.5px] font-bold transition active:scale-90 ${
     dark ? "text-[#F0E2C8] hover:bg-white/10" : "text-[var(--dim)] hover:bg-[var(--surface2)]"}`;
   async function share() {
@@ -5708,7 +5855,7 @@ function TinyCardActions({ socialProps, targetType, targetId, commentCount, onCo
         aria-pressed={!!mine}
         onClick={() => {
           if (!socialProps.me) { socialProps.openAuth(); socialProps.notify("سجّل الدخول للتفاعل"); return; }
-          reactMut.mutate();
+          void doReact(qc, socialProps.token, socialProps.notify, targetType, targetId, mine?.kind ?? "love");
         }}
         className={`${btn} ${mine ? "!text-[#e11d48]" : ""}`}>
         <span className={mine ? "pop inline-flex" : "inline-flex"}>
@@ -7733,7 +7880,7 @@ function AdminProducts({ store, token, done, err }: { store: Store } & AdminHelp
               const img = productImage(p);
               return (
                 <div key={p.id} className="flex gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3">
-                  {img ? <img src={img} alt={p.name} className="h-20 w-20 shrink-0 rounded-2xl object-cover" loading="lazy" />
+                  {img ? <img src={img} alt={p.name} className="h-20 w-20 shrink-0 rounded-2xl object-cover" loading="lazy" decoding="async" />
                     : <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-[var(--surface2)] text-[var(--gold)]"><Icon name="box" size={28} /></span>}
                   <div className="min-w-0 flex-1">
                     <p className="font-bold leading-snug">{p.name} {p.featured ? "⭐" : ""}</p>
@@ -7895,7 +8042,7 @@ function AdminCategories({ store, token, done, err }: { store: Store } & AdminHe
         {store.categories.map((cat) => (
           <div key={cat.id} className="flex items-center gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3">
             {categoryImage(cat) ? (
-              <img src={categoryImage(cat) ?? ""} alt={cat.name} className="h-16 w-16 shrink-0 rounded-2xl object-cover" loading="lazy" />
+              <img src={categoryImage(cat) ?? ""} alt={cat.name} className="h-16 w-16 shrink-0 rounded-2xl object-cover" loading="lazy" decoding="async" />
             ) : (
               <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[var(--surface2)] text-[var(--gold)]" aria-label={`لا صورة لقسم ${cat.name}`}><Icon name="sofa" size={26} /></span>
             )}
@@ -8077,7 +8224,7 @@ function AdminOffers({ admin, token, done, err }: { admin: AdminData } & AdminHe
             return (
               <div key={o.id} className="overflow-hidden rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)]">
                 {o.videoUrl ? <VideoPlayer src={o.videoUrl} title={o.title} />
-                  : o.imageUrl ? <img src={o.imageUrl} alt={o.title} className="max-h-56 w-full object-cover" loading="lazy" /> : null}
+                  : o.imageUrl ? <img src={o.imageUrl} alt={o.title} className="max-h-56 w-full object-cover" loading="lazy" decoding="async" /> : null}
                 <div className="p-4">
                   <p className="flex flex-wrap items-center gap-2 font-display text-xl font-bold">
                     {o.title}
@@ -8517,8 +8664,8 @@ function PinPicker({ lat, lng, exact, onPick }: {
   onPick: (lat: number, lng: number) => void;
 }) {
   const mapRef = useRef<HTMLDivElement>(null);
-  const leafletRef = useRef<L.Map | null>(null);
-  const markerRef = useRef<L.Marker | null>(null);
+  const leafletRef = useRef<any>(null);
+  const markerRef = useRef<any>(null);
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
   const [paste, setPaste] = useState("");
@@ -8527,7 +8674,11 @@ function PinPicker({ lat, lng, exact, onPick }: {
 
   useEffect(() => {
     if (!mapRef.current || leafletRef.current) return;
-    const map = L.map(mapRef.current, { scrollWheelZoom: true, attributionControl: true });
+    let cancelled = false;
+    let map: any = null;
+    void loadLeaflet().then(() => {
+    if (cancelled || !mapRef.current || leafletRef.current) return;
+    map = L.map(mapRef.current, { scrollWheelZoom: true, attributionControl: true });
     map.attributionControl.setPrefix(false);
     map.setView([lat, lng], exact ? 17 : 15);
     leafletRef.current = map;
@@ -8547,12 +8698,13 @@ function PinPicker({ lat, lng, exact, onPick }: {
       onPickRef.current(p.lat, p.lng);
       setMsg("تم تحريك العلامة — اضغط «حفظ بيانات المحل» لتثبيتها للزوار");
     });
-    map.on("click", (e: L.LeafletMouseEvent) => {
+    map.on("click", (e: any) => {
       marker.setLatLng(e.latlng);
       onPickRef.current(e.latlng.lat, e.latlng.lng);
       setMsg("تم وضع العلامة هنا — اضغط «حفظ بيانات المحل» لتثبيتها للزوار");
     });
-    return () => { map.remove(); leafletRef.current = null; markerRef.current = null; };
+    });
+    return () => { cancelled = true; if (map) map.remove(); leafletRef.current = null; markerRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -9026,7 +9178,7 @@ function AdminGallery({ admin, token, done, err }: { admin: AdminData } & AdminH
         <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
           {admin.gallery.map((g) => (
             <div key={g.id} className="overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)]">
-              {g.imageUrl ? <img src={g.imageUrl} alt={g.caption || "صورة من جولة المحل"} className="aspect-[4/3] w-full object-cover" loading="lazy" /> : null}
+              {g.imageUrl ? <img src={g.imageUrl} alt={g.caption || "صورة من جولة المحل"} className="aspect-[4/3] w-full object-cover" loading="lazy" decoding="async" /> : null}
               <div className="p-3">
                 <p className="truncate text-sm font-semibold">{g.caption || "بدون وصف"}</p>
                 {confirmId === g.id ? (

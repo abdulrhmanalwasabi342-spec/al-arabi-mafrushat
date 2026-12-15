@@ -4,6 +4,7 @@
 // Additive only: everything lives in the `mafrushat` schema; the
 // previous live site's public tables are never touched or wiped.
 import { createServer } from "node:http";
+import { gzipSync } from "node:zlib";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -26,12 +27,18 @@ if (!databaseUrl) {
   process.exit(1);
 }
 
+const isLocalDb = /localhost|127\.0\.0\.1/.test(databaseUrl);
 const pool = new pg.Pool({
   connectionString: databaseUrl,
-  ssl: /localhost|127\.0\.0\.1/.test(databaseUrl)
-    ? false
-    : { rejectUnauthorized: false },
-  max: 5,
+  ssl: isLocalDb ? false : { rejectUnauthorized: false },
+  // اتصالات دافئة جاهزة: لا مصافحة TLS جديدة مع كل إعجاب/تعليق
+  max: isLocalDb ? 1 : 10,
+  min: isLocalDb ? 0 : 2,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10_000,
+  idleTimeoutMillis: 60_000,
+  connectionTimeoutMillis: 10_000,
+  query_timeout: 20_000,
 });
 const db = drizzle(pool, { schema });
 
@@ -140,6 +147,19 @@ CREATE TABLE IF NOT EXISTS mafrushat.push_subscriptions(
 CREATE TABLE IF NOT EXISTS mafrushat.media_blobs(
   key TEXT PRIMARY KEY, content_type TEXT NOT NULL, data BYTEA NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+-- فهارس سرعة (إضافة فقط): الإعجاب/التعليق/الإشعارات/الجديد بلا مسح كامل
+CREATE INDEX IF NOT EXISTS reactions_target_idx ON mafrushat.reactions(target_type, target_id);
+CREATE INDEX IF NOT EXISTS reactions_user_target_idx ON mafrushat.reactions(user_id, target_type, target_id);
+CREATE INDEX IF NOT EXISTS comments_target_idx ON mafrushat.comments(target_type, target_id, id);
+CREATE INDEX IF NOT EXISTS comments_parent_idx ON mafrushat.comments(parent_id);
+CREATE INDEX IF NOT EXISTS notifications_user_idx ON mafrushat.notifications(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS seen_user_idx ON mafrushat.seen_items(user_id);
+CREATE INDEX IF NOT EXISTS posts_created_idx ON mafrushat.posts(pinned DESC, id DESC);
+CREATE INDEX IF NOT EXISTS favorites_user_idx ON mafrushat.favorites(user_id);
+CREATE INDEX IF NOT EXISTS ratings_target_idx ON mafrushat.ratings(target_type, target_id);
+CREATE INDEX IF NOT EXISTS ratings_user_target_idx ON mafrushat.ratings(user_id, target_type, target_id);
+CREATE INDEX IF NOT EXISTS orders_user_idx ON mafrushat.orders(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS sessions_user_idx ON mafrushat.sessions(user_id);
 `;
 
 async function putBlob(key: string, bytes: Uint8Array, contentType: string) {
@@ -259,8 +279,21 @@ const MIME: Record<string, string> = {
   ".woff2": "font/woff2", ".woff": "font/woff",
 };
 
-function sendJson(res: import("node:http").ServerResponse, status: number, body: unknown) {
+function sendJson(req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse, status: number, body: unknown) {
   const payload = JSON.stringify(body);
+  // ضغط الردود الكبيرة (منشورات/داش بورد): فرق ضخم على شبكة بطيئة
+  if (payload.length > 1024 && /gzip/.test(req.headers["accept-encoding"] ?? "")) {
+    const gz = gzipSync(payload, { level: 6 });
+    res.writeHead(status, {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "content-encoding": "gzip",
+      "content-length": String(gz.length),
+      vary: "accept-encoding",
+    });
+    res.end(gz);
+    return;
+  }
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
@@ -285,7 +318,7 @@ const server = createServer(async (req, res) => {
       for await (const chunk of req) {
         size += (chunk as Buffer).length;
         if (size > 40_000_000) {
-          sendJson(res, 413, { error: "الملف كبير جدًا" });
+          sendJson(req, res, 413, { error: "الملف كبير جدًا" });
           return;
         }
         chunks.push(chunk as Buffer);
@@ -294,7 +327,7 @@ const server = createServer(async (req, res) => {
       try {
         parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       } catch {
-        sendJson(res, 400, { error: "طلب غير صالح" });
+        sendJson(req, res, 400, { error: "طلب غير صالح" });
         return;
       }
       const def = parsed.action
@@ -304,13 +337,13 @@ const server = createServer(async (req, res) => {
         }>)[parsed.action]
         : undefined;
       if (!def) {
-        sendJson(res, 404, { error: "إجراء غير معروف" });
+        sendJson(req, res, 404, { error: "إجراء غير معروف" });
         return;
       }
       await ensureReady();
       const args = def.request.parse(parsed.args ?? {});
       const result = await def.handler(ctx, args as never);
-      sendJson(res, 200, { result });
+      sendJson(req, res, 200, { result });
       return;
     }
 
@@ -360,8 +393,24 @@ const server = createServer(async (req, res) => {
       const safe = path.normalize(path.join(clientDir, pathname));
       if (safe.startsWith(clientDir) && existsSync(safe) && path.extname(safe)) {
         const body = await readFile(safe);
+        const type = MIME[path.extname(safe)] || "application/octet-stream";
+        const compressible = /javascript|css|json|manifest/.test(type);
+        if (compressible && body.length > 1024 && /gzip/.test(req.headers["accept-encoding"] ?? "")) {
+          const gz = gzipSync(body, { level: 6 });
+          res.writeHead(200, {
+            "content-type": type,
+            "cache-control": pathname.startsWith("/assets/")
+              ? "public, max-age=31536000, immutable"
+              : "no-cache",
+            "content-encoding": "gzip",
+            "content-length": String(gz.length),
+            vary: "accept-encoding",
+          });
+          res.end(req.method === "HEAD" ? undefined : gz);
+          return;
+        }
         res.writeHead(200, {
-          "content-type": MIME[path.extname(safe)] || "application/octet-stream",
+          "content-type": type,
           "cache-control": pathname.startsWith("/assets/")
             ? "public, max-age=31536000, immutable"
             : "no-cache",
@@ -388,7 +437,7 @@ const server = createServer(async (req, res) => {
       ? zodIssues[0].message
       : message;
     console.error("request failed:", message);
-    if (!res.headersSent) sendJson(res, 400, { error: friendly });
+    if (!res.headersSent) sendJson(req, res, 400, { error: friendly });
     else res.end();
   }
 });

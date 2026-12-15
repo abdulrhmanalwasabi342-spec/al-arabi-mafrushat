@@ -1,5 +1,5 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "./sdk";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import * as schema from "./schema";
 import { sendPushToAdmins, vapidKeys } from "./push";
 
@@ -39,10 +39,10 @@ async function currentUser(ctx: Ctx, token: string | undefined) {
   if (!token) return null;
   const db = ctx.db<typeof schema>();
   const tokenHash = await sha256Hex(token);
-  const [session] = await db.select().from(schema.sessions).where(eq(schema.sessions.tokenHash, tokenHash));
-  if (!session) return null;
-  const [user] = await db.select().from(schema.users).where(eq(schema.users.id, session.userId));
-  return user ?? null;
+  const [row] = await db.select({ user: schema.users }).from(schema.sessions)
+    .innerJoin(schema.users, eq(schema.users.id, schema.sessions.userId))
+    .where(eq(schema.sessions.tokenHash, tokenHash));
+  return row?.user ?? null;
 }
 
 async function requireUser(ctx: Ctx, token: string) {
@@ -70,17 +70,25 @@ const PUSH_TITLES: Record<string, string> = {
 };
 
 async function notifyAdmins(db: ReturnType<Ctx["db"]>, kind: string, text: string, exceptUserId?: number) {
-  const admins = await db.select().from(schema.users).where(eq(schema.users.role, "admin"));
-  for (const a of admins) {
-    if (exceptUserId != null && a.id === exceptUserId) continue;
-    await db.insert(schema.notifications).values({ userId: a.id, kind, text });
+  const admins = await db.select({ id: schema.users.id }).from(schema.users)
+    .where(eq(schema.users.role, "admin"));
+  const targets = admins.filter((a) => exceptUserId == null || a.id !== exceptUserId);
+  if (targets.length) {
+    await db.insert(schema.notifications)
+      .values(targets.map((a) => ({ userId: a.id, kind, text })));
   }
-  // إشعار هاتف فوري للمديرين (طلبات/حجوزات/تعليقات/تسجيلات)
-  await sendPushToAdmins(
+  // إشعار هاتف فوري للمديرين — في الخلفية، لا يحبس ردّ التعليق/الطلب أبدًا
+  void sendPushToAdmins(
     db,
     { title: PUSH_TITLES[kind] ?? "إشعار جديد — العربي للمفروشات", body: text, url: "/", tag: `mafrushat-${kind}` },
     exceptUserId,
-  );
+  ).catch(() => {});
+}
+
+/* إشعار المديرين في الخلفية: التعليق/الإعجاب يردّ فورًا ولا ينتظر
+   الإشعارات ولا إرسال Push الذي قد يستغرق ثواني على شبكة بطيئة */
+function notifyAdminsBg(db: ReturnType<Ctx["db"]>, kind: string, text: string, exceptUserId?: number) {
+  void notifyAdmins(db, kind, text, exceptUserId).catch(() => {});
 }
 
 async function requireAdmin(ctx: Ctx, token: string) {
@@ -620,8 +628,22 @@ export const Actions = {
       const me = await requireUser(ctx, args.token);
       const db = ctx.db<typeof schema>();
       await ensureSeed(db);
-      const unseen = await unseenSets(db, me);
-      const settingRows = await db.select().from(schema.settings);
+      const [unseen, settingRows, cats, prods, postRowsForCats, offerRows, favs, admins, adRowsAll, galleryRows, ratingRows, myOrderRows, followRows] =
+        await Promise.all([
+          unseenSets(db, me),
+          db.select().from(schema.settings),
+          db.select().from(schema.categories).orderBy(asc(schema.categories.sortOrder), asc(schema.categories.id)),
+          db.select().from(schema.products).orderBy(desc(schema.products.featured), desc(schema.products.id)),
+          db.select({ id: schema.posts.id, categoryId: schema.posts.categoryId }).from(schema.posts),
+          db.select().from(schema.offers).orderBy(asc(schema.offers.sortOrder), desc(schema.offers.id)),
+          db.select().from(schema.favorites).where(eq(schema.favorites.userId, me.id)),
+          db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.role, "admin")),
+          db.select().from(schema.videoAds).orderBy(asc(schema.videoAds.sortOrder), desc(schema.videoAds.id)),
+          db.select().from(schema.galleryPhotos).orderBy(asc(schema.galleryPhotos.sortOrder), desc(schema.galleryPhotos.id)),
+          db.select().from(schema.ratings),
+          db.select().from(schema.orders).where(eq(schema.orders.userId, me.id)).orderBy(desc(schema.orders.id)).limit(50),
+          db.select({ userId: schema.follows.userId }).from(schema.follows),
+        ]);
       const settings: Record<string, string> = { ...DEFAULT_SETTINGS };
       // مفاتيح داخلية لا تصل الواجهة أبدًا (خصوصًا مفتاح VAPID الخاص)
       const INTERNAL_SETTING_KEYS = new Set([
@@ -637,16 +659,8 @@ export const Actions = {
         settings.mapLat = DEFAULT_SETTINGS.mapLat ?? "15.347926";
         settings.mapLng = DEFAULT_SETTINGS.mapLng ?? "44.181286";
       }
-      const cats = await db.select().from(schema.categories).orderBy(asc(schema.categories.sortOrder), asc(schema.categories.id));
-      const prods = await db.select().from(schema.products).orderBy(desc(schema.products.featured), desc(schema.products.id));
-      const postRowsForCats = await db.select().from(schema.posts);
-      const offerRows = await db.select().from(schema.offers).orderBy(asc(schema.offers.sortOrder), desc(schema.offers.id));
-      const favs = await db.select().from(schema.favorites).where(eq(schema.favorites.userId, me.id));
       const favoriteIds = favs.map((f) => f.productId);
-      const admins = await db.select().from(schema.users).where(eq(schema.users.role, "admin"));
-      const adRows = (await db.select().from(schema.videoAds)
-        .orderBy(asc(schema.videoAds.sortOrder), desc(schema.videoAds.id)))
-        .filter((a) => a.active === 1);
+      const adRows = adRowsAll.filter((a) => a.active === 1);
       return {
         settings,
         categories: await Promise.all(cats.map(async (c) => {
@@ -664,7 +678,6 @@ export const Actions = {
           };
         })),
         products: await (async () => {
-          const ratingRows = await db.select().from(schema.ratings);
           const summaries = summarizeRatings(ratingRows, me.id);
           const byProduct = new Map(summaries.filter((r) => r.targetType === "product").map((r) => [r.targetId, r]));
           const outs = await Promise.all(prods.map((p) => productOut(ctx, p)));
@@ -682,16 +695,11 @@ export const Actions = {
         favoriteIds,
         hasAdmin: admins.length > 0,
         videoAds: await Promise.all(adRows.map((a) => videoAdOut(ctx, a))),
-        gallery: await Promise.all(
-          (await db.select().from(schema.galleryPhotos)
-            .orderBy(asc(schema.galleryPhotos.sortOrder), desc(schema.galleryPhotos.id)))
-            .map((g) => galleryOut(ctx, g))),
-        ratings: summarizeRatings(await db.select().from(schema.ratings), me.id),
-        myOrders: (await db.select().from(schema.orders)
-          .where(eq(schema.orders.userId, me.id))
-          .orderBy(desc(schema.orders.id)).limit(50)).map(orderOut),
-        followersCount: (await db.select().from(schema.follows)).length,
-        following: !!(await db.select().from(schema.follows).where(eq(schema.follows.userId, me.id)))[0],
+        gallery: await Promise.all(galleryRows.map((g) => galleryOut(ctx, g))),
+        ratings: summarizeRatings(ratingRows, me.id),
+        myOrders: myOrderRows.map(orderOut),
+        followersCount: followRows.length,
+        following: followRows.some((f) => f.userId === me.id),
         unseenCount: unseen.count,
         adminExempt: me.role === "admin",
       };
@@ -1926,7 +1934,18 @@ export const Actions = {
       const me = await requireUser(ctx, args.token);
       const db = ctx.db<typeof schema>();
       const isAdmin = me.role === "admin";
-      const userRows = await db.select().from(schema.users);
+      const [userRows, postRowsAll, commentRowsAll, reactionRows, notifRows, followRows, ratingRows, unseen] =
+        await Promise.all([
+          db.select().from(schema.users),
+          db.select().from(schema.posts).orderBy(desc(schema.posts.pinned), desc(schema.posts.id)),
+          db.select().from(schema.comments).orderBy(asc(schema.comments.id)).limit(1000),
+          db.select().from(schema.reactions),
+          db.select().from(schema.notifications)
+            .where(eq(schema.notifications.userId, me.id)).orderBy(desc(schema.notifications.id)).limit(50),
+          db.select({ userId: schema.follows.userId }).from(schema.follows),
+          db.select().from(schema.ratings),
+          unseenSets(db, me),
+        ]);
       const userById = new Map(userRows.map((u) => [u.id, u]));
       const authorOf = async (userId: number): Promise<z.infer<typeof authorSchema>> => {
         const u = userById.get(userId);
@@ -1935,12 +1954,8 @@ export const Actions = {
           role: u?.role ?? "admin", avatarUrl: await avatarUrlOf(ctx, u),
         };
       };
-      const postRows = (await db.select().from(schema.posts)
-        .orderBy(desc(schema.posts.pinned), desc(schema.posts.id)))
-        .filter((po) => isAdmin || po.hidden === 0);
-      const commentRows = (await db.select().from(schema.comments).orderBy(asc(schema.comments.id)).limit(1000))
-        .filter((c) => isAdmin || c.hidden === 0);
-      const reactionRows = await db.select().from(schema.reactions);
+      const postRows = postRowsAll.filter((po) => isAdmin || po.hidden === 0);
+      const commentRows = commentRowsAll.filter((c) => isAdmin || c.hidden === 0);
       const summary = new Map<string, { targetType: "post" | "product" | "comment" | "offer"; targetId: number; kind: "like" | "love" | "wow" | "haha" | "sad"; count: number; mine: boolean }>();
       for (const r of reactionRows) {
         const key = `${r.targetType}:${r.targetId}:${r.kind}`;
@@ -1949,15 +1964,10 @@ export const Actions = {
         if (r.userId === me.id) entry.mine = true;
         summary.set(key, entry);
       }
-      const notifRows = await db.select().from(schema.notifications)
-        .where(eq(schema.notifications.userId, me.id)).orderBy(desc(schema.notifications.id)).limit(50);
       const notifications = notifRows.map((n) => ({
         id: n.id, kind: n.kind, text: n.text, isRead: n.isRead === 1, createdAt: n.createdAt.toISOString(),
       }));
-      const [follow] = await db.select().from(schema.follows).where(eq(schema.follows.userId, me.id));
-      const following = !!follow;
-      const followRows = await db.select().from(schema.follows);
-      const unseen = await unseenSets(db, me);
+      const following = followRows.some((f) => f.userId === me.id);
       return {
         posts: await Promise.all(postRows.map(async (po) => {
           let imageUrl: string | null = null;
@@ -1984,9 +1994,9 @@ export const Actions = {
         unread: notifications.filter((n) => !n.isRead).length,
         following,
         followersCount: followRows.length,
-        ratings: summarizeRatings(await db.select().from(schema.ratings), me.id),
+        ratings: summarizeRatings(ratingRows, me.id),
         reviews: await Promise.all(
-          (await db.select().from(schema.ratings).orderBy(desc(schema.ratings.id)).limit(300))
+          ratingRows.slice().sort((a, b) => b.id - a.id).slice(0, 300)
             .filter((r) => (isAdmin || r.hidden === 0) && r.review.trim() !== "")
             .map(async (r) => ({
               id: r.id, targetType: r.targetType, targetId: r.targetId, stars: r.stars,
@@ -2083,12 +2093,21 @@ export const Actions = {
       targetId: z.number().int().positive(),
       kind: z.enum(["like", "love", "wow", "haha", "sad"]),
     }),
-    response: okSchema,
-    async handler(ctx, args): Promise<z.infer<typeof okSchema>> {
+    response: z.object({
+      ok: z.boolean(),
+      reactions: z.array(z.object({
+        targetType: z.enum(["post", "product", "comment", "offer"]), targetId: z.number(),
+        kind: z.enum(["like", "love", "wow", "haha", "sad"]), count: z.number(), mine: z.boolean(),
+      })),
+    }),
+    async handler(ctx, args) {
       const me = await requireUser(ctx, args.token);
       const db = ctx.db<typeof schema>();
-      const mine = (await db.select().from(schema.reactions).where(eq(schema.reactions.userId, me.id)))
-        .find((r) => r.targetType === args.targetType && r.targetId === args.targetId);
+      const [mine] = await db.select().from(schema.reactions).where(and(
+        eq(schema.reactions.userId, me.id),
+        eq(schema.reactions.targetType, args.targetType),
+        eq(schema.reactions.targetId, args.targetId),
+      ));
       if (mine && mine.kind === args.kind) {
         await db.delete(schema.reactions).where(eq(schema.reactions.id, mine.id));
       } else if (mine) {
@@ -2098,8 +2117,18 @@ export const Actions = {
           userId: me.id, targetType: args.targetType, targetId: args.targetId, kind: args.kind,
         });
       }
-      ctx.invalidateQueries();
-      return { ok: true };
+      const rows = await db.select().from(schema.reactions).where(and(
+        eq(schema.reactions.targetType, args.targetType),
+        eq(schema.reactions.targetId, args.targetId),
+      ));
+      const summary = new Map<string, { targetType: typeof args.targetType; targetId: number; kind: typeof args.kind; count: number; mine: boolean }>();
+      for (const r of rows) {
+        const entry = summary.get(r.kind) ?? { targetType: args.targetType, targetId: args.targetId, kind: r.kind, count: 0, mine: false };
+        entry.count += 1;
+        if (r.userId === me.id) entry.mine = true;
+        summary.set(r.kind, entry);
+      }
+      return { ok: true, reactions: [...summary.values()] };
     },
   }),
 
@@ -2112,27 +2141,44 @@ export const Actions = {
       parentId: z.number().int().positive().nullable().default(null),
       body: z.string().trim().min(1, "اكتب تعليقك").max(1000),
     }),
-    response: okSchema,
-    async handler(ctx, args): Promise<z.infer<typeof okSchema>> {
+    response: z.object({
+      ok: z.boolean(),
+      comment: z.object({
+        id: z.number(), targetType: z.enum(["post", "product", "offer"]), targetId: z.number(),
+        parentId: z.number().nullable(), body: z.string(), hidden: z.boolean(),
+        createdAt: z.string(), author: authorSchema,
+      }),
+    }),
+    async handler(ctx, args) {
       const me = await requireUser(ctx, args.token);
       const db = ctx.db<typeof schema>();
-      await db.insert(schema.comments).values({
+      const [comment] = await db.insert(schema.comments).values({
         userId: me.id, targetType: args.targetType, targetId: args.targetId,
         parentId: args.parentId, body: args.body.trim(),
-      });
+      }).returning();
       const where = args.targetType === "post" ? "على منشور" : args.targetType === "offer" ? "على عرض" : "على منتج";
-      await notifyAdmins(db, "comment", `تعليق جديد من ${me.name} ${where}: ${args.body.trim().slice(0, 80)}`, me.id);
+      notifyAdminsBg(db, "comment", `تعليق جديد من ${me.name} ${where}: ${args.body.trim().slice(0, 80)}`, me.id);
       if (args.parentId) {
-        const [parent] = await db.select().from(schema.comments).where(eq(schema.comments.id, args.parentId));
-        if (parent && parent.userId !== me.id) {
-          await db.insert(schema.notifications).values({
-            userId: parent.userId, kind: "reply",
-            text: `ردّ ${me.name} على تعليقك: ${args.body.trim().slice(0, 80)}`,
-          });
-        }
+        const parentId = args.parentId;
+        void (async () => {
+          const [parent] = await db.select().from(schema.comments).where(eq(schema.comments.id, parentId));
+          if (parent && parent.userId !== me.id) {
+            await db.insert(schema.notifications).values({
+              userId: parent.userId, kind: "reply",
+              text: `ردّ ${me.name} على تعليقك: ${args.body.trim().slice(0, 80)}`,
+            });
+          }
+        })().catch(() => {});
       }
-      ctx.invalidateQueries();
-      return { ok: true };
+      return {
+        ok: true,
+        comment: {
+          id: comment!.id, targetType: comment!.targetType, targetId: comment!.targetId,
+          parentId: comment!.parentId, body: comment!.body, hidden: comment!.hidden === 1,
+          createdAt: comment!.createdAt.toISOString(),
+          author: { id: me.id, name: me.name, role: me.role, avatarUrl: await avatarUrlOf(ctx, me) },
+        },
+      };
     },
   }),
 
@@ -2486,8 +2532,11 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okSchema>> {
       const me = await requireUser(ctx, args.token);
       const db = ctx.db<typeof schema>();
-      const mine = (await db.select().from(schema.ratings).where(eq(schema.ratings.userId, me.id)))
-        .find((r) => r.targetType === args.targetType && r.targetId === args.targetId);
+      const [mine] = await db.select().from(schema.ratings).where(and(
+        eq(schema.ratings.userId, me.id),
+        eq(schema.ratings.targetType, args.targetType),
+        eq(schema.ratings.targetId, args.targetId),
+      ));
       if (mine) {
         await db.update(schema.ratings)
           .set({ stars: args.stars, review: args.review.trim(), updatedAt: new Date() })
@@ -2497,7 +2546,7 @@ export const Actions = {
           userId: me.id, targetType: args.targetType, targetId: args.targetId,
           stars: args.stars, review: args.review.trim(),
         });
-        await notifyAdmins(db, "rating",
+        notifyAdminsBg(db, "rating",
           `تقييم جديد ${args.stars} نجوم من ${me.name}${args.review.trim() ? `: ${args.review.trim().slice(0, 80)}` : ""}`, me.id);
       }
       ctx.invalidateQueries();
